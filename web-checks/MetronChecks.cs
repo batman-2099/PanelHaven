@@ -125,6 +125,17 @@ internal static class MetronChecks
             await provider.MetadataAsync(7, 7, intake: true);
             Check(matching.Calls == 2, "Processing fetched issue details again instead of using the acceptance cache.");
         }
+        var dashSearch = new Handler(request => request.RequestUri!.Query switch
+        {
+            "?series_name=Spider-Man%20Friends&number=15&page=1" => Json(new { count = 1, results = new[] {
+                new { id = 34, series = new { id = 12, name = "Example Friends" }, number = "15" } } }),
+            _ => throw new Exception("Unexpected Metron dash search.")
+        });
+        using (var provider = new Metron(token, dashSearch))
+        {
+            var matches = await provider.MatchIntakeAsync(new IntakeHints("Spider-Man  -  Friends", "015", null, null, ""));
+            Check(matches.Candidates.Single().IssueId == 34, "A dash in the series hint hid the matching issue.");
+        }
         foreach (var image in new[] { "http://static.metron.cloud/media/a.jpg", "https://evil.example/media/a.jpg", "https://static.metron.cloud.evil.example/media/a.jpg",
             "https://user@static.metron.cloud/media/a.jpg", "https://static.metron.cloud:444/media/a.jpg", "https://metron.cloud/api/issue/34/",
             "https://static.metron.cloud/media/a.jpg?token=private", "https://static.metron.cloud/media/a.jpg#fragment", "javascript:alert(1)" })

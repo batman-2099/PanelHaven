@@ -73,7 +73,7 @@ public sealed class Metron : IMetadataProvider
     {
         hints = IntakeMatching.Validate(hints);
         var volumes = new Dictionary<int, MetadataVolume>();
-        var filter = $"series_name={Uri.EscapeDataString(hints.Series)}";
+        string filter;
         int? exactId = null;
         if (hints.Series.Contains("://", StringComparison.Ordinal))
         {
@@ -88,6 +88,11 @@ public sealed class Metron : IMetadataProvider
             exactId = id;
             hints = hints with { Series = volume.Name };
             filter = $"series_id={id}";
+        }
+        else
+        {
+            var series = Regex.Replace(hints.Series, @"\s+(?:-\s+)+", " ");
+            filter = $"series_name={Uri.EscapeDataString(series)}";
         }
         var number = hints.Number.Contains('/') || hints.Number == "½" ? hints.Number : IntakeMatching.NormalizeNumber(hints.Number);
         var root = await IssuePageAsync(filter, number, 0, cancellationToken);

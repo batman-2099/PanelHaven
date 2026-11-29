@@ -425,6 +425,8 @@
             <label>Volume<input id="intake-volume" type="number" min="1" max="9999" step="1"></label>
           </div>
           <label>Publisher<input id="intake-publisher" maxlength="200"></label>
+          <label>Auto-accept score (0–100)<input id="intake-auto-score" type="number" min="0" max="100" step="1" placeholder="Off" aria-describedby="intake-auto-help"></label>
+          <p id="intake-auto-help" class="muted"></p>
         </fieldset>
       </div>
       <div class="actions"><button id="intake-match-comicvine" type="submit" name="provider" value="comicvine" disabled>Comicvine Match</button><button id="intake-match-metron" type="submit" name="provider" value="metron" disabled>Metron Match</button><button id="intake-cancel" type="button" class="quiet" hidden>Cancel request</button></div>

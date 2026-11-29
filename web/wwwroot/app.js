@@ -2944,6 +2944,8 @@ function openIntake(rows, scope, mode = "process") {
   resetIntake();
   intake = { epoch: authEpoch, hash: location.hash, rows, row: null, busy: false, historyOnly, replacement, metadataOnly, details: detailGeneration };
   $("intake-title").textContent = metadataOnly ? "Find metadata" : replacement ? "Convert to CBZ" : historyOnly ? "Processing status" : "Process comicbooks";
+  $("intake-auto-help").textContent = "Leave blank to choose manually. At or above this score, Match accepts the first ranked result and "
+    + (metadataOnly ? "saves its catalog metadata without another prompt." : "processes the comicbook in the selected destination without another prompt. This cannot be undone.");
   $("cbz-replacement").hidden = !replacement;
   $("intake-queue").hidden = document.querySelector('label[for="intake-queue"]').hidden = replacement || metadataOnly;
   for (const id of ["intake-form", "intake-candidates"]) $(id).hidden = historyOnly;
@@ -3045,7 +3047,8 @@ $("intake-cancel").addEventListener("click", () => {
   $("intake-status").textContent = "Request cancelled. Nothing saved. Match again to retry.";
   ($("intake-form").querySelector('button[type="submit"]:not(:disabled)') || $("intake-refresh")).focus();
 });
-$("intake-hints").addEventListener("input", () => {
+$("intake-hints").addEventListener("input", (event) => {
+  if (event.target.id === "intake-auto-score") return;
   const row = intake?.row;
   if (!row) return;
   invalidateIntakePreview();
@@ -3057,21 +3060,27 @@ $("intake-hints").addEventListener("input", () => {
   renderIntakeCandidates();
   $("intake-status").textContent = "Hints changed. Match again; saved catalog metadata is unchanged.";
 });
-$("intake-form").addEventListener("submit", (event) => {
+$("intake-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const provider = event.submitter?.value || intake?.providers?.find((entry) => entry.configured)?.provider;
   if (intake?.busy || !intake?.providers?.some((entry) => entry.provider === provider && entry.configured)
     || !$("intake-form").reportValidity()) return;
+  const threshold = $("intake-auto-score").valueAsNumber;
+  let autoAccept;
   intake.row.candidates = [];
   renderIntakeCandidates();
-  intakeRequest(`Searching and ranking ${metadataProviderName(provider)} issues…`, async (options, current, state, row) => {
+  await intakeRequest(`Searching and ranking ${metadataProviderName(provider)} issues…`, async (options, current, state, row) => {
     const result = await api(`/api/books/${encodeURIComponent(row.id)}/${state.metadataOnly ? "metadata-matches" : "intake"}/matches?${new URLSearchParams({ provider })}`, { ...options, method: "POST", body: JSON.stringify(row.hints) });
     if (!current()) return;
     row.candidates = result.candidates;
     renderIntakeCandidates();
-    $("intake-status").textContent = [result.candidates.length ? `${result.candidates.length} ${metadataProviderName(provider)} candidate(s). Compare the run and issue; nothing is selected automatically.`
+    const top = row.candidates[0];
+    if (top?.provider === provider && Number.isInteger(top.score) && top.score >= threshold)
+      autoAccept = $("intake-candidates").querySelector("button");
+    $("intake-status").textContent = [result.candidates.length ? `${result.candidates.length} ${metadataProviderName(provider)} candidate(s). Compare the run and issue.`
       : "No candidates. Edit the hints and retry.", ...(result.warnings || [])].join("\n");
   });
+  if (autoAccept?.isConnected && intakeCurrent(intake)) autoAccept.click();
 });
 $("intake-dialog").addEventListener("cancel", (event) => { if (!canCloseDialog("intake-dialog")) event.preventDefault(); });
 $("intake-dialog").addEventListener("close", () => {

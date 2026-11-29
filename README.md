@@ -143,7 +143,7 @@ For initial environment-based configuration, use `ComicVine__ApiKey` and `Metron
 
 ### Search and accept a match
 
-Check the editable series, issue number, year, volume and publisher hints, then choose a Match button. Candidates include cover previews and ranked suggestions; nothing is accepted automatically. The **Year** hint refers to the issue's release year, falling back to its cover year—not the series start year.
+Check the editable hints, then choose a Match button. Leave **Auto-accept score** blank to compare candidates manually. Set it to **0–100** to accept the first ranked result when its score meets or exceeds that number. This has the same effect as clicking **Accept**, without another prompt. The threshold applies to searches in the current dialog and resets when it closes. The **Year** hint refers to the issue's release year, falling back to its cover year—not the series start year.
 
 - **Comic Vine** searches the first 10 volumes, selects the three closest matches, and considers up to 20 matching issues per selected volume.
 - **Metron** uses one issue-search request, ranks the first 100 returned issues, and returns only the **top five matches**. Name searches rank using the returned series, issue number, dates and volume information—not publisher. **Accept** fetches full issue metadata, including publisher, in one additional request: **two API requests total** without cached responses. An exact series URL needs one additional series-detail request.

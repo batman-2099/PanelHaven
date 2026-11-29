@@ -90,14 +90,17 @@
     await new Promise(resolve => setTimeout(resolve, 50));
     assert(!$("intake-candidates").children.length && saves === 0, "Cancelled search published candidates or saved metadata.");
     searchMode = "matches";
+    $("intake-auto-score").value = "91";
     $("intake-match-metron").click();
     await waitFor(() => !$("intake-match-metron").disabled && $("intake-candidates").querySelector("button"));
-    assert(saves === 0, "Search automatically accepted metadata.");
+    assert(saves === 0, "Below-threshold search automatically accepted metadata.");
     $("intake-candidates").querySelector("button").click();
     await waitFor(() => saves === 1 && !$("intake-match-metron").disabled);
     assert($("intake-dialog").open && (await read(`${base}/metadata`)).fields.Title === "Concurrent edit", "Stale acceptance overwrote another edit.");
+    $("intake-auto-score").value = "90";
+    holdSave = true;
     $("intake-match-comicvine").click();
-    await waitFor(() => !$("intake-match-comicvine").disabled && $("intake-candidates").querySelector("button"));
+    await waitFor(() => !!release);
     assert(searches.at(-1) === "comicvine" && candidate.provider === "comicvine", "Comicvine Match reused the preceding Metron search.");
     const providerLink = $("intake-candidates").querySelector("a");
     assert(providerLink?.href === candidate.url && providerLink.rel === "noopener noreferrer" && providerLink.target === "_blank",
@@ -105,9 +108,6 @@
     const links = $("intake-candidates").querySelectorAll("a");
     assert(links.length === 2 && links[1].href === "https://metron.cloud/issue/34/" && links[1].rel === "noopener noreferrer",
       "Metron links were rejected or an untrusted provider URL became clickable.");
-    holdSave = true;
-    $("intake-candidates").querySelector("button").click();
-    await waitFor(() => !!release);
     assert($("intake-cancel").hidden && $("intake-candidates").querySelector("button").disabled, "Save permits cancellation or duplicate acceptance.");
     $("intake-dialog").querySelector("[data-close]").click();
     const cancel = new Event("cancel", { cancelable: true });

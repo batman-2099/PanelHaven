@@ -4,6 +4,8 @@ const shelfSize = 48;
 const pdfAssets = "/vendor/pdfjs-6.5.438/";
 const endpoint = id => `/api/ebooks/${encodeURIComponent(id)}`;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const compare = new Intl.Collator("en", { sensitivity: "base", numeric: true }).compare;
+const uncategorized = "Uncategorized";
 let routeController, reader, account, catalog = [], saveTimer, writing, signedOut = false;
 let role, incoming = false, pageBooks = [], queue, moving;
 const selected = new Map();
@@ -19,7 +21,7 @@ function urlWith(changes) {
   const url = new URL(location.href);
   url.hash = "";
   for (const [key, value] of Object.entries(changes)) {
-    if (value == null || value === "") url.searchParams.delete(key);
+    if (value == null) url.searchParams.delete(key);
     else url.searchParams.set(key, value);
   }
   return url.pathname + url.search;
@@ -46,9 +48,9 @@ async function request(url, options = {}) {
   return response;
 }
 async function json(url, signal) { return (await request(url, { signal })).json(); }
-async function intakePost(id, action, body, signal) {
-  const response = await request(`${endpoint(id)}/intake/${action}`, {
-    method: "POST", signal, body: JSON.stringify(body),
+async function sendJson(url, method, body, signal) {
+  const response = await request(url, {
+    method, signal, body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "X-PanelHaven-Request": "1" }
   });
   return response.json();
@@ -127,9 +129,18 @@ function card(book) {
   }
   link.append(cover, element("h2", book.title));
   if (book.author) link.append(element("p", book.author, "muted"));
-  link.append(element("p", book.format.toUpperCase(), "muted"));
+  link.append(element("p", `${book.category || uncategorized} · ${book.format.toUpperCase()}`, "muted"));
   const item = element("li", null, "book-card");
   item.append(link);
+  if (role === "admin") {
+    const edit = element("button", "Edit metadata");
+    edit.type = "button";
+    edit.dataset.edit = book.id;
+    edit.setAttribute("aria-label", `Edit metadata for ${book.title}`);
+    edit.setAttribute("aria-haspopup", "dialog");
+    edit.onclick = () => openReview([book], true);
+    item.append(edit);
+  }
   if (incoming && role === "admin") {
     const label = element("label", null, "ebook-select");
     const check = element("input");
@@ -147,6 +158,22 @@ function card(book) {
   return item;
 }
 function showShelf(books, query, params) {
+  const category = params.get("category");
+  const key = category?.toLowerCase();
+  const categories = new Map();
+  if (category) categories.set(key, category);
+  for (const book of books) {
+    if (book.category) categories.set(book.category.toLowerCase(), book.category);
+  }
+  const filter = $("ebook-category");
+  filter.replaceChildren(new Option("All categories", ""), new Option(uncategorized, ":"),
+    ...[...categories.values()].sort(compare).map(name => new Option(name, `:${name}`)));
+  filter.value = category === null ? "" : `:${categories.get(key) || ""}`;
+  filter.disabled = false;
+  const sort = $("ebook-sort").value;
+  const value = book => sort === "category" ? book.category || uncategorized : book[sort];
+  books = books.filter(book => category === null || (book.category || "").toLowerCase() === key)
+    .sort((a, b) => compare(value(a), value(b)) || compare(a.title, b.title) || compare(a.author, b.author) || a.id.localeCompare(b.id));
   const pages = Math.max(1, Math.ceil(books.length / shelfSize));
   const current = clamp(Number.parseInt(params.get("shelf"), 10) || 1, 1, pages);
   const start = (current - 1) * shelfSize;
@@ -156,7 +183,8 @@ function showShelf(books, query, params) {
   updateSelection();
   $("catalog-status").textContent = books.length
     ? `${books.length} ${books.length === 1 ? "ebook" : "ebooks"}${pages > 1 ? `, page ${current} of ${pages}` : ""}`
-    : query ? "No ebooks match this search. Try another title or author."
+    : category !== null ? "No ebooks match these filters. Choose All categories or change the search."
+    : query ? "No ebooks match this search. Try another title, author or category."
     : incoming ? "No unsorted ebooks. Add EPUB or PDF files to the unsorted ebook folder."
     : "No ebooks yet. Ask your administrator to configure an ebook folder.";
   $("catalog-pages").hidden = pages === 1;
@@ -182,20 +210,29 @@ $("process-ebooks").onclick = () => {
   if (role !== "admin" || !incoming || queue || moving || $("ebook-selection").hidden) return;
   const books = selected.size ? [...selected.values()] : pageBooks;
   if (!books.length || books.length > 100) return;
-  queue = { books, index: 0, moved: 0 };
-  $("intake-scope").textContent = (selected.size ? "Selected ebooks across pages" : "Current page only") +
-    `: ${books.length}. Accept moves only the ebook shown. Skip leaves it in Unsorted.`;
+  openReview(books, false);
+};
+function openReview(books, edit) {
+  if (role !== "admin" || moving || queue) return;
+  queue = { books, edit, index: 0, moved: 0 };
+  $("intake-title").textContent = edit ? "Edit ebook metadata" : "Process ebooks";
+  $("intake-scope").textContent = edit ? "Save these details to the library without changing or moving the ebook file."
+    : (selected.size ? "Selected ebooks across pages" : "Current page only") +
+      `: ${books.length}. Accept saves the details and moves the file using its title and author. Skip leaves it in Unsorted.`;
+  $("intake-paths").hidden = $("intake-actions").hidden = edit;
+  $("preview-intake").textContent = edit ? "Save metadata" : "Update preview";
   $("queue-result").hidden = true;
   $("intake-dialog").showModal();
   reviewNext();
-};
+}
 function closeQueue(outcome) {
   if (!queue) return;
-  const { moved, controller } = queue;
+  const { moved, controller, edit } = queue;
+  clearMatches();
   controller?.abort();
   queue = null;
   $("intake-dialog").close();
-  if (!outcome) return;
+  if (!outcome || edit) return;
   if (moved) {
     const params = new URLSearchParams(location.search);
     showShelf(catalog, params.get("q"), params);
@@ -207,12 +244,16 @@ function closeQueue(outcome) {
 function reviewNext() {
   const book = queue.books[queue.index];
   if (!book) { closeQueue("Review complete."); return; }
-  $("queue-item").textContent = `${queue.index + 1} of ${queue.books.length}: ${book.title}`;
+  clearMatches();
+  $("queue-item").textContent = queue.edit ? book.title : `${queue.index + 1} of ${queue.books.length}: ${book.title}`;
   $("filing-title").value = book.title;
   $("filing-author").value = book.author || "";
+  $("filing-category").value = book.category || "";
+  $("intake-status").textContent = "";
+  $("preview-intake").disabled = false;
   $("intake-source").textContent = "—";
   $("queue-item").focus();
-  previewIntake();
+  if (!queue.edit) previewIntake();
 }
 function invalidatePreview(message) {
   queue.controller?.abort();
@@ -225,58 +266,123 @@ function invalidatePreview(message) {
 async function previewIntake() {
   if (!queue || moving) return;
   invalidatePreview("Checking the source and destination…");
-  const hints = { title: $("filing-title").value.trim(), author: $("filing-author").value.trim() };
-  if (!hints.title) { $("intake-status").textContent = "Enter a filing title, then update the preview."; return; }
+  const hints = reviewedFields();
+  if (!hints.title) { $("intake-status").textContent = "Enter a title, then update the preview."; return; }
   const { signal } = queue.controller = new AbortController();
   const book = queue.books[queue.index];
   $("preview-intake").disabled = true;
   try {
-    const result = await intakePost(book.id, "preview", hints, signal);
+    const result = await sendJson(`${endpoint(book.id)}/intake/preview`, "POST", hints, signal);
     signal.throwIfAborted();
     if (!result?.source || !result.destination || !result.revision) throw new Error("Incomplete preview from the server.");
     $("intake-source").textContent = result.source;
     $("intake-destination").textContent = result.destination;
     queue.approval = { ...hints, revision: result.revision };
     $("accept-intake").disabled = false;
-    $("intake-status").textContent = "Review the paths before accepting this move.";
+    $("intake-status").textContent = "Review the details and destination before accepting this move.";
   } catch (error) {
     if (!signal.aborted) invalidatePreview(`${error.message} Update the preview to try again, or skip this ebook.`);
   }
 }
-$("filing-hints").oninput = () => {
-  if (queue && !moving) invalidatePreview("Filing names changed. Update the preview before accepting.");
+function reviewedFields() {
+  return { title: $("filing-title").value.trim(), author: $("filing-author").value.trim(), category: $("filing-category").value.trim() };
+}
+function clearMatches() {
+  queue?.matching?.abort();
+  $("ebook-matches").replaceChildren();
+  $("ebook-matches").hidden = true;
+  $("match-status").textContent = "";
+  $("search-matches").disabled = false;
+}
+$("search-matches").onclick = async () => {
+  if (!queue || moving) return;
+  clearMatches();
+  const { title, author } = reviewedFields();
+  if (!title) { $("match-status").textContent = "Enter a title to search Open Library."; $("filing-title").focus(); return; }
+  const { signal } = queue.matching = new AbortController();
+  $("search-matches").disabled = true;
+  $("match-status").textContent = "Searching Open Library…";
+  try {
+    const results = await json(`/api/ebooks/matches?${new URLSearchParams({ title, author })}`, signal);
+    signal.throwIfAborted();
+    $("match-status").textContent = results.length
+      ? "Choose a suggestion to copy its available fields, then review your changes."
+      : "No suggestions found. Change the title or author, or enter the details yourself.";
+    for (const match of results) {
+      const choice = element("button", `Use ${[match.title, match.author, match.category].filter(Boolean).join(" · ")}`);
+      choice.type = "button";
+      choice.onclick = () => {
+        for (const field of ["title", "author", "category"]) {
+          if (match[field]) $(`filing-${field}`).value = match[field];
+        }
+        $("filing-hints").dispatchEvent(new Event("input"));
+        $("match-status").textContent = "Suggestion copied. Review the fields before saving.";
+        $("filing-title").focus();
+      };
+      const row = element("li");
+      row.append(choice);
+      $("ebook-matches").append(row);
+    }
+    $("ebook-matches").hidden = !results.length;
+  } catch (error) {
+    if (!signal.aborted) $("match-status").textContent = `${error.message} Retry the search or enter the details yourself.`;
+  } finally {
+    if (!signal.aborted) $("search-matches").disabled = false;
+  }
 };
-$("filing-hints").onsubmit = event => { event.preventDefault(); previewIntake(); };
+$("filing-hints").oninput = () => {
+  if (!queue || moving) return;
+  clearMatches();
+  if (queue.edit) $("intake-status").textContent = "";
+  else invalidatePreview("Details changed. Update the preview before accepting.");
+};
+$("filing-hints").onsubmit = event => { event.preventDefault(); if (queue?.edit) commitReview(); else previewIntake(); };
 $("skip-intake").onclick = event => { if (queue && !moving && event.detail <= 1) { queue.index++; reviewNext(); } };
 $("cancel-intake").onclick = () => { if (!moving) closeQueue("Review cancelled."); };
 $("intake-dialog").oncancel = event => { event.preventDefault(); if (!moving) closeQueue("Review cancelled."); };
-$("accept-intake").onclick = async event => {
-  if (event.detail > 1 || role !== "admin" || !queue?.approval || moving) return;
-  const state = queue, book = state.books[state.index];
-  const payload = state.approval;
+$("accept-intake").onclick = event => { if (event.detail <= 1 && queue?.approval) commitReview(); };
+async function commitReview() {
+  if (role !== "admin" || !queue || moving) return;
+  const state = queue, book = state.books[state.index], edit = state.edit;
+  const payload = edit ? reviewedFields() : state.approval;
+  if (!payload?.title) { $("intake-status").textContent = "Enter a title before saving."; $("filing-title").focus(); return; }
   state.approval = null;
   $("accept-intake").disabled = true;
-  const controls = ["filing-title", "filing-author", "skip-intake", "cancel-intake"];
-  for (const id of controls) $(id).disabled = true;
-  $("intake-status").textContent = "Moving ebook. Keep this page open…";
+  clearMatches();
+  const controls = [...$("filing-hints").elements, $("skip-intake"), $("cancel-intake")];
+  for (const control of controls) control.disabled = true;
+  $("intake-status").textContent = edit ? "Saving metadata…" : "Moving ebook. Keep this page open…";
   try {
-    moving = intakePost(book.id, "process", payload);
+    moving = edit ? sendJson(`${endpoint(book.id)}/metadata`, "PUT", payload) : sendJson(`${endpoint(book.id)}/intake/process`, "POST", payload);
     const result = await moving;
-    if (!result?.id) throw new Error("The server did not confirm the move.");
+    if (!result?.id) throw new Error("The server did not confirm the change.");
+    if (edit) {
+      if (selected.has(book.id)) selected.set(book.id, result);
+      if (queue === state) {
+        closeQueue();
+        route(false, book.id);
+        $("queue-result").textContent = `Metadata saved for ${result.title}.`;
+        $("queue-result").hidden = false;
+      }
+      return;
+    }
     selected.delete(book.id);
     catalog = catalog.filter(entry => entry.id !== book.id);
     if (queue !== state) return;
     state.index++;
     state.moved++;
   } catch (error) {
-    if (queue === state) invalidatePreview(`${error.message} Check the filing names and update the preview, or skip this ebook.`);
+    if (queue === state) {
+      if (edit) $("intake-status").textContent = `${error.message} Your edits have not been saved.`;
+      else invalidatePreview(`${error.message} Check the details and update the preview, or skip this ebook.`);
+    }
     return;
   } finally {
     moving = null;
-    for (const id of controls) $(id).disabled = false;
+    for (const control of controls) control.disabled = false;
   }
   reviewNext();
-};
+}
 async function openPdf(r, signal) {
   const pdfjs = await import(`${pdfAssets}pdf.min.mjs`);
   signal.throwIfAborted();
@@ -357,7 +463,7 @@ async function display(r, requested, offset, signal) {
   r.shown = true;
   save();
 }
-async function route(restoreHistory = false) {
+async function route(restoreHistory = false, editedId = null) {
   const params = new URLSearchParams(location.search);
   const id = params.get("book");
   const query = params.get("q") || "";
@@ -368,6 +474,8 @@ async function route(restoreHistory = false) {
   const shelfTitle = incoming ? "Unsorted ebooks" : "Ebooks";
   const catalogUrl = incoming ? "/api/ebooks?location=unsorted" : "/api/ebooks";
   $("ebook-location").value = incoming ? "unsorted" : "library";
+  $("ebook-category").disabled = true;
+  $("ebook-sort").value = ["author", "category"].includes(params.get("sort")) ? params.get("sort") : "title";
   $("shelf-title").textContent = shelfTitle;
   $("clear-search").href = urlWith({ q: null, shelf: null, book: null, page: null });
   $("back-to-ebooks").textContent = incoming ? "Back to unsorted ebooks" : "Back to ebooks";
@@ -403,6 +511,7 @@ async function route(restoreHistory = false) {
       catalog = books;
       showShelf(books, query, params);
       if (previousId) ($("book-list").querySelector(`[data-book="${CSS.escape(previousId)}"]`) || $("shelf-title")).focus();
+      if (editedId) ($("book-list").querySelector(`[data-edit="${CSS.escape(editedId)}"]`) || $("shelf-title")).focus();
       return;
     }
     const newBook = !reader;
@@ -452,8 +561,10 @@ function turn(page) {
 $("previous").onclick = () => turn(reader.page - 1);
 $("next").onclick = () => turn(reader.page + 1);
 $("reader-page").onsubmit = event => { event.preventDefault(); turn($("page-number").valueAsNumber - 1); };
-$("ebook-location").onchange = event => navigate(urlWith({ location: event.target.value === "unsorted" ? "unsorted" : null, shelf: null, book: null, page: null }));
-$("search-books").onsubmit = event => { event.preventDefault(); navigate(urlWith({ q: $("query").value.trim(), shelf: null, book: null, page: null })); };
+$("ebook-location").onchange = event => navigate(urlWith({ location: event.target.value === "unsorted" ? "unsorted" : null, category: null, shelf: null, book: null, page: null }));
+$("ebook-category").onchange = event => navigate(urlWith({ category: event.target.value ? event.target.value.slice(1) : null, shelf: null }));
+$("ebook-sort").onchange = event => navigate(urlWith({ sort: event.target.value === "title" ? null : event.target.value, shelf: null }));
+$("search-books").onsubmit = event => { event.preventDefault(); navigate(urlWith({ q: $("query").value.trim() || null, shelf: null, book: null, page: null })); };
 $("retry").onclick = () => route();
 $("retry-save").onclick = writePositions;
 $("zoom").onchange = () => { if (reader?.shown) { history.replaceState(position(), ""); route(true); } };

@@ -1,8 +1,15 @@
 /* Hallmark · Panel Haven brand · app scope: ebook shelf and full-window reader · v2.0.0 */
 #shelf { max-width: 96rem; margin-inline: auto; }
 #search-books { max-width: 52rem; }
-.ebook-location, .ebook-select { display: flex; align-items: center; gap: var(--space-small); min-height: 44px; }
-.ebook-location { margin-block-end: var(--space-medium); }
+.ebook-filters, .ebook-filters label, .ebook-select { display: flex; align-items: center; gap: var(--space-small); min-height: 44px; }
+.ebook-filters { flex-wrap: wrap; gap: var(--space-small) var(--space); margin-block-end: var(--space-medium); }
+.ebook-filters label { min-width: 0; max-width: 100%; }
+.ebook-filters select { min-width: 0; max-width: 20rem; }
+.book-card > button { align-self: start; max-width: 100%; margin-block-start: var(--space-small); }
+#ebook-matches { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-small); }
+#ebook-matches button { width: 100%; text-align: start; overflow-wrap: anywhere; }
+#match-status { margin: 0; }
+#match-status:empty { display: none; }
 .ebook-select { align-self: start; cursor: pointer; }
 #queue-item, #intake-dialog dd { overflow-wrap: anywhere; }
 .shelf-summary, #catalog-pages, .reading-heading, #reader-tools, #reader-page { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-small); }

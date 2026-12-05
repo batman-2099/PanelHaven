@@ -2,16 +2,21 @@ using Microsoft.Data.Sqlite;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace PanelHaven.Web;
 
-public sealed record EbookInfo(string Id, string Title, string Author, string Format, bool Cover);
+public sealed record EbookInfo(string Id, string Title, string Author, string Category, string Format, bool Cover);
+public sealed record EbookMetadata(string Title, string Author, string Category);
 public sealed record EbookPosition([property: JsonRequired] int Page, [property: JsonRequired] double Offset);
 
 public sealed partial class EbookLibrary
 {
-    private sealed record Entry(string Root, string Path, long Length, long Modified, EbookInfo Info);
+    private sealed record Entry(string Root, string Path, long Length, long Modified, EbookInfo Detected)
+    {
+        public EbookInfo Info { get; set; } = Detected;
+    }
     private sealed class Shelf(string[] roots)
     {
         public string[] Roots { get; } = roots;
@@ -39,7 +44,10 @@ public sealed partial class EbookLibrary
                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 book_id TEXT NOT NULL, page INTEGER NOT NULL CHECK(page >= 0),
                 offset REAL NOT NULL CHECK(offset BETWEEN 0 AND 1), PRIMARY KEY(user_id, book_id)
-            )
+            );
+            CREATE TABLE IF NOT EXISTS ebook_metadata (
+                book_id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, author TEXT NOT NULL, category TEXT NOT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
     }
@@ -55,6 +63,7 @@ public sealed partial class EbookLibrary
             int remaining = 50_000;
             foreach (var root in shelf.Roots)
                 Scan(root, root, 0);
+            if (next.Count != 0) LoadCatalogMetadata(next);
             shelf.RefreshAfter = Environment.TickCount64 + 60_000;
             return shelf.Catalog = next;
 
@@ -84,9 +93,9 @@ public sealed partial class EbookLibrary
                                 next[id] = entry;
                                 continue;
                             }
-                            var (title, author, cover) = format == ".epub" ? EpubBook.Metadata(root, file.FullName) : ("", "", false);
+                            var (title, author, category, cover) = format == ".epub" ? EpubBook.Metadata(root, file.FullName) : ("", "", "", false);
                             if (string.IsNullOrWhiteSpace(title)) title = Path.GetFileNameWithoutExtension(file.Name);
-                            next[id] = new(root, file.FullName, length, modified, new(id, title, author, format[1..], cover));
+                            next[id] = new(root, file.FullName, length, modified, new(id, title, author, category, format[1..], cover));
                         }
                         catch (Exception ex) when (Unavailable(ex) || ex is InvalidDataException) { }
                     }
@@ -96,11 +105,84 @@ public sealed partial class EbookLibrary
         }
     }
 
+    private void LoadCatalogMetadata(Dictionary<string, Entry> catalog)
+    {
+        using var db = new SqliteConnection(connectionString);
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            SELECT ids.value,m.title,m.author,m.category FROM json_each($ids) ids
+            LEFT JOIN ebook_metadata m ON m.book_id=ids.value
+            """;
+        cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(catalog.Keys));
+        using var rows = cmd.ExecuteReader();
+        while (rows.Read())
+        {
+            var entry = catalog[rows.GetString(0)];
+            entry.Info = rows.IsDBNull(1) ? entry.Detected : entry.Detected with
+            {
+                Title = rows.GetString(1), Author = rows.GetString(2), Category = rows.GetString(3)
+            };
+        }
+    }
+
+    private static EbookMetadata Reviewed(string? title, string? author, string? category)
+    {
+        static string Field(string? value)
+        {
+            if (value is null || value.Length > 512 || value.Any(char.IsControl))
+                throw new ArgumentException("Title, author and category must be single-line text, at most 512 characters each.");
+            return value.Trim();
+        }
+        if (string.IsNullOrWhiteSpace(title)) throw new ArgumentException("Enter a title.");
+        return new(Field(title), Field(author), Field(category));
+    }
+
+    private static EbookMetadata? ReadMetadata(SqliteConnection db, string id, SqliteTransaction? tx = null)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT title,author,category FROM ebook_metadata WHERE book_id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var row = cmd.ExecuteReader();
+        return row.Read() ? new(row.GetString(0), row.GetString(1), row.GetString(2)) : null;
+    }
+
+    private static void WriteMetadata(SqliteConnection db, SqliteTransaction? tx, string id, string title, string author, string category)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO ebook_metadata(book_id,title,author,category) VALUES($id,$title,$author,$category)
+            ON CONFLICT(book_id) DO UPDATE SET title=excluded.title,author=excluded.author,category=excluded.category
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$title", title);
+        cmd.Parameters.AddWithValue("$author", author);
+        cmd.Parameters.AddWithValue("$category", category);
+        cmd.ExecuteNonQuery();
+    }
+
+    public EbookInfo EditMetadata(string id, EbookMetadata request)
+    {
+        var value = Reviewed(request.Title, request.Author, request.Category);
+        lock (filingGate)
+        lock (gate)
+        {
+            var entry = Resolve(id);
+            using var db = new SqliteConnection(connectionString);
+            db.Open();
+            WriteMetadata(db, null, id, value.Title, value.Author, value.Category);
+            return entry.Info = entry.Detected with { Title = value.Title, Author = value.Author, Category = value.Category };
+        }
+    }
+
     public EbookInfo[] Search(string? query, bool unsorted = false)
     {
         var text = query?.Trim();
         lock (gate) return Snapshot(unsorted ? incoming : sorted).Values.Select(entry => entry.Info).Where(book => string.IsNullOrEmpty(text)
-            || book.Title.Contains(text, StringComparison.OrdinalIgnoreCase) || book.Author.Contains(text, StringComparison.OrdinalIgnoreCase))
+            || book.Title.Contains(text, StringComparison.OrdinalIgnoreCase) || book.Author.Contains(text, StringComparison.OrdinalIgnoreCase)
+            || book.Category.Contains(text, StringComparison.OrdinalIgnoreCase))
             .OrderBy(book => book.Title, StringComparer.OrdinalIgnoreCase).ThenBy(book => book.Id, StringComparer.Ordinal).ToArray();
     }
 
@@ -175,6 +257,9 @@ public sealed partial class EbookLibrary
             "unsorted" => Results.Ok(books.Search(q, unsorted: true)),
             _ => (IResult)Results.BadRequest(new { error = "Unknown ebook location." })
         });
+        EbookMatches.Map(api);
+        api.MapPut("/{id}/metadata", (string id, EbookMetadata request, EbookLibrary books) => books.EditMetadata(id, request))
+            .RequireAuthorization(policy => policy.RequireRole("admin"));
         var intake = api.MapGroup("/{id}/intake").RequireAuthorization(policy => policy.RequireRole("admin"));
         intake.MapPost("/preview", (string id, EbookFilingRequest? request, EbookLibrary books, CancellationToken token) =>
             books.PreviewIntake(id, request, token));

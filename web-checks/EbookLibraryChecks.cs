@@ -29,8 +29,17 @@ public static class EbookLibraryChecks
             using (var pdf = new StreamReader(books.OpenPdf(item.Id)))
                 if (pdf.ReadToEnd() != "%PDF-1.7") throw new Exception("ID resolved to the wrong source.");
             Reject<FileNotFoundException>(() => books.OpenPdf(outside));
+            Reject<ArgumentException>(() => books.EditMetadata(item.Id, new(" ", "", "")));
+            Reject<ArgumentException>(() => books.EditMetadata(item.Id, new("OK", "two\nlines", "")));
+            Reject<ArgumentException>(() => books.EditMetadata(item.Id, new("OK", "", new string('x', 513))));
+            Reject<FileNotFoundException>(() => books.EditMetadata("not-an-ebook", new("OK", "", "")));
+            var edited = books.EditMetadata(item.Id, new("  Library title  ", "An Author", "Sci-Fi"));
+            if (edited != item with { Title = "Library title", Author = "An Author", Category = "Sci-Fi" } ||
+                books.Search("sci-fi").Single() != edited || books.Search("novel").Length != 0 || File.ReadAllText(path) != "%PDF-1.7")
+                throw new Exception("Catalog edits must replace the filename suggestion immediately without changing the source.");
             books.Position(reader, item.Id, new(7, 0.5));
             var reopened = new EbookLibrary(dbPath, [root]);
+            if (reopened.Search("SCI-FI").Single() != edited) throw new Exception("Edited PDF metadata did not survive restart.");
             if (reopened.Position(reader, item.Id) != new EbookPosition(7, 0.5) || books.Position(other, item.Id) != new EbookPosition(0, 0))
                 throw new Exception("Reading position must survive restart without leaking between users.");
             Reject<ArgumentOutOfRangeException>(() => books.Position(reader, item.Id, new(-1, 0)));
@@ -80,16 +89,25 @@ public static class EbookLibraryChecks
         var dest = Path.Combine(sorted, "filed.pdf");
         File.WriteAllText(dest, "previous occupant");
         var occupied = new EbookLibrary(dbPath, [sorted, later], queue);
-        occupied.Position(previous, occupied.Search("filed").Single().Id, new(12, 0));
-        var edit = new EbookFilingRequest("filed", "");
+        var former = occupied.Search("filed").Single();
+        occupied.Position(previous, former.Id, new(12, 0));
+        occupied.EditMetadata(former.Id, new("Former occupant", "", "Former category"));
+        books.EditMetadata(book.Id, new("original", "", "Intake only"));
+        var edit = new EbookFilingRequest("filed", "", "Reviewed category");
         Reject<FileOperationConflictException>(() => books.PreviewIntake(book.Id, edit));
         if (File.ReadAllText(dest) != "previous occupant") throw new Exception("Preview disturbed an existing destination.");
         File.Delete(dest);
         var defaultPreview = books.PreviewIntake(book.Id);
         var preview = books.PreviewIntake(book.Id, edit);
         if (defaultPreview.Source != Path.Combine("delivery", "original.pdf") || defaultPreview.Destination != "original.pdf"
-            || preview.Destination != "filed.pdf") throw new Exception("Unexpected ebook filing plan.");
+            || defaultPreview.Category != "Intake only" || preview.Destination != "filed.pdf" || preview.Category != "Reviewed category")
+            throw new Exception("Unexpected ebook filing plan.");
         Reject<FileOperationConflictException>(() => books.ProcessIntake(book.Id, edit with { Revision = defaultPreview.Revision }));
+        Reject<FileOperationConflictException>(() => books.ProcessIntake(book.Id, edit with { Title = "filed.", Revision = preview.Revision }));
+        Reject<FileOperationConflictException>(() => books.ProcessIntake(book.Id, edit with { Category = "", Revision = preview.Revision }));
+        occupied.EditMetadata(book.Id, new("original", "", "New intake category"));
+        Reject<FileOperationConflictException>(() => books.ProcessIntake(book.Id, edit with { Revision = preview.Revision }));
+        preview = books.PreviewIntake(book.Id, edit);
         var stamp = File.GetLastWriteTimeUtc(source);
         File.WriteAllText(source, original.Replace('4', '5'));
         File.SetLastWriteTimeUtc(source, stamp);
@@ -106,14 +124,15 @@ public static class EbookLibraryChecks
         {
             db.Open();
             using var cmd = db.CreateCommand();
-            cmd.CommandText = "CREATE TRIGGER refuse_filing BEFORE UPDATE OF book_id ON ebook_positions BEGIN SELECT RAISE(ABORT,'busy'); END";
+            cmd.CommandText = "CREATE TRIGGER refuse_filing BEFORE UPDATE ON ebook_metadata BEGIN SELECT RAISE(ABORT,'busy'); END";
             cmd.ExecuteNonQuery();
             Reject<SqliteException>(() => books.ProcessIntake(book.Id, edit with { Revision = preview.Revision }));
             cmd.CommandText = "DROP TRIGGER refuse_filing";
             cmd.ExecuteNonQuery();
         }
-        if (File.Exists(dest) || File.ReadAllText(source) != original || books.Position(reader, book.Id).Page != 7)
-            throw new Exception("Progress migration failure changed the source or published the destination.");
+        if (File.Exists(dest) || File.ReadAllText(source) != original || books.Position(reader, book.Id).Page != 7
+            || new EbookLibrary(dbPath, [sorted], queue).Search("New intake category", true).Single().Id != book.Id)
+            throw new Exception("Failed metadata migration did not roll back ebook, progress and catalog together.");
         var id = books.ProcessIntake(book.Id, edit with { Revision = preview.Revision });
         if (id != books.Search("filed").Single().Id || File.Exists(source) || File.ReadAllText(dest) != original
             || books.Search(null, true).Length != 0 || books.Position(reader, id) != new EbookPosition(7, 0.5)
@@ -131,6 +150,10 @@ public static class EbookLibraryChecks
         }
         var bytes = File.ReadAllBytes(epub);
         var reopened = new EbookLibrary(dbPath, [sorted, later], queue);
+        var filed = reopened.Search("Reviewed category").Single();
+        if (filed.Id != id || filed.Title != "filed" || reopened.Search("Former category").Length != 0 ||
+            reopened.Search("original", true).Single().Category != "")
+            throw new Exception("Filing lost reviewed metadata or leaked it to a replacement ebook.");
         if (reopened.Position(reader, book.Id) != new EbookPosition(0, 0)) throw new Exception("Reused source path inherited previous ebook progress.");
         var incoming = reopened.Search("Author", true).Single();
         var epubPlan = reopened.PreviewIntake(incoming.Id);
@@ -139,9 +162,14 @@ public static class EbookLibraryChecks
         Directory.CreateSymbolicLink(authorDir, later);
         Reject<FileOperationConflictException>(() => reopened.ProcessIntake(incoming.Id, new(Revision: epubPlan.Revision)));
         Directory.Delete(authorDir);
-        reopened.ProcessIntake(incoming.Id, new(Revision: epubPlan.Revision));
-        if (!File.ReadAllBytes(Path.Combine(sorted, epubPlan.Destination)).SequenceEqual(bytes) || File.Exists(epub))
-            throw new Exception("EPUB filing changed the archive or left its queue entry.");
+        var epubId = reopened.ProcessIntake(incoming.Id, new(Revision: epubPlan.Revision));
+        if (!File.ReadAllBytes(Path.Combine(sorted, epubPlan.Destination)).SequenceEqual(bytes) || File.Exists(epub)
+            || reopened.Search("A/B").Single().Id != epubId)
+            throw new Exception("EPUB filing must preserve the archive and its reviewed, unsanitized title.");
+        var manual = reopened.EditMetadata(epubId, new("Manual title", "", "Manually assigned"));
+        if (new EbookLibrary(dbPath, [sorted], queue).Search("Manually assigned").Single() != manual
+            || manual.Author != "" || !File.ReadAllBytes(Path.Combine(sorted, epubPlan.Destination)).SequenceEqual(bytes))
+            throw new Exception("Saved EPUB metadata was overridden by publisher tags or written to the book.");
     }
 
     private static void Reject<T>(Action action) where T : Exception

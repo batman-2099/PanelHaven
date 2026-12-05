@@ -12,14 +12,15 @@ public static class EpubBook
     private const int MaxXml = 4 * 1024 * 1024, MaxCover = 16 * 1024 * 1024;
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
 
-    public static (string Title, string Author, bool Cover) Metadata(string root, string path)
+    public static (string Title, string Author, string Category, bool Cover) Metadata(string root, string path)
     {
         using var zip = Open(root, path);
         var (package, location) = Package(zip);
         var metadata = package.Element(package.Name.Namespace + "metadata");
         var title = metadata?.Elements(Dc + "title").Select(Text).FirstOrDefault(t => t.Length > 0);
         var authors = metadata?.Elements(Dc + "creator").Select(Text).Where(t => t.Length > 0) ?? [];
-        return (title ?? Path.GetFileNameWithoutExtension(path), string.Join(", ", authors), CoverEntry(zip, package, location) != null);
+        var category = metadata?.Elements(Dc + "subject").Select(Text).FirstOrDefault(t => t.Length > 0);
+        return (title ?? Path.GetFileNameWithoutExtension(path), string.Join(", ", authors), category ?? "", CoverEntry(zip, package, location) != null);
     }
 
     public static ChapterText Chapter(string root, string path, int index)
@@ -100,8 +101,12 @@ public static class EpubBook
         var type = (string?)cover?.Attribute("media-type");
         // Serve only inert raster images, never publisher-supplied SVG or HTML.
         if (type is not ("image/jpeg" or "image/png" or "image/gif" or "image/webp")) return null;
-        var entry = Entry(zip, location, (string?)cover?.Attribute("href"));
-        return entry.Length is > 0 and <= MaxCover ? (entry, type) : null;
+        try
+        {
+            var entry = Entry(zip, location, (string?)cover?.Attribute("href"));
+            return entry.Length is > 0 and <= MaxCover ? (entry, type) : null;
+        }
+        catch (InvalidDataException) { return null; } // A broken optional cover does not invalidate the package.
     }
 
     private static ZipArchive Open(string root, string path)

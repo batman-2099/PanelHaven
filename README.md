@@ -130,9 +130,11 @@ Initial configuration uses ASP.NET Core's environment-variable/command-line prov
 
 **Optional ebook library:** Set `EbookLibraries__0` to the sorted ebook folder and, optionally, `EbookUnsortedPath` to a separate incoming folder. Do not include the incoming folder in `EbookLibraries`. Additional sorted folders use `EbookLibraries__1`, etc. For Docker, bind-mount the folders and use their container paths in the service environment. Browsing only needs read access; processing needs write access to the incoming folder and the first sorted folder. Restart the server (recreate the container for Compose changes), sign in, and choose **Library → Ebooks**.
 
-Incoming books appear in **Unsorted**, not in the regular ebook catalog. On Linux, administrators can queue selected books or the current page, adjust the filing title and author, review the destination for each book, then accept or skip it. Acceptance files the original EPUB or PDF in the first sorted folder without overwriting another book. Filing hints do not rewrite embedded metadata. No comic metadata service is involved.
+Incoming books appear in **Unsorted**, not in the regular ebook catalog. On Linux, administrators can queue selected books or the current page. For each book, review the title, author, category, and destination, then accept or skip it. Acceptance files the original EPUB or PDF in the first sorted folder without overwriting another book and saves the reviewed metadata in SQLite.
 
-EPUB search uses the book’s title and author when available. The reader displays reflowable chapter text rather than reproducing the publisher’s layout. PDFs are listed by filename and retain their original page layout. Reading positions are private to each account and follow the book when it is filed through Unsorted.
+Administrators can also edit catalog metadata for books already on the shelf. Embedded EPUB metadata and filenames are starting suggestions, not requirements. Enter your own values or explicitly search **Open Library** by title and author and review a suggestion before saving. Only searching contacts the provider. Saved values are shared across accounts and take precedence over file tags; editing them does not rewrite the book. Filter by category (including uncategorized books), or sort by category, author, or title.
+
+The EPUB reader displays reflowable chapter text; PDFs retain their original page layout. Reading positions are private to each account and follow the book when it is filed through Unsorted.
 
 For managed settings, secrets, startup and data relocation, see [Web-based server administration](docs/reference.md#web-based-server-administration).
 

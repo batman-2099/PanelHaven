@@ -11,7 +11,7 @@ public static class EpubChecks
         const string location = "OPS/package/main.opf", chapterPath = "OPS/text/Some words.xhtml";
         const string package = """
             <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
-              <metadata><dc:title>Un Été</dc:title><dc:creator>A. B.</dc:creator><dc:creator>C.</dc:creator></metadata>
+              <metadata><dc:title>Un Été</dc:title><dc:creator>A. B.</dc:creator><dc:creator>C.</dc:creator><dc:subject>Fiction</dc:subject></metadata>
               <manifest><item id="z" href="../text/last.xhtml" media-type="application/xhtml+xml"/>
                 <item id="a" href="../text/Some%20words.xhtml#opening" media-type="application/xhtml+xml"/>
                 <item id="pic" href="../cover.gif" properties="cover-image" media-type="image/gif"/></manifest>
@@ -61,7 +61,7 @@ public static class EpubChecks
                 image.Write(gif);
             }
             Reject<UnauthorizedAccessException>(() => EpubBook.Metadata(Path.Combine(root, "other"), path));
-            if (EpubBook.Metadata(root, path) != ("Un Été", "A. B., C.", true)) throw new Exception("EPUB metadata did not round-trip.");
+            if (EpubBook.Metadata(root, path) != ("Un Été", "A. B., C.", "Fiction", true)) throw new Exception("EPUB metadata did not round-trip.");
             if (EpubBook.Cover(root, path) is not { ContentType: "image/gif" } cover || !cover.Bytes.SequenceEqual(gif))
                 throw new Exception("EPUB raster cover did not round-trip.");
             var first = EpubBook.Chapter(root, path, 0);
@@ -75,6 +75,14 @@ public static class EpubChecks
             if (!EpubBook.Metadata(root, path).Cover) throw new Exception("EPUB 2 cover metadata ignored.");
             Replace(location, legacy.Replace("image/gif", "image/svg+xml"));
             if (EpubBook.Metadata(root, path).Cover || EpubBook.Cover(root, path) != null) throw new Exception("Active cover format accepted.");
+            Replace(location, package.Replace("../cover.gif", "../../../outside.gif"));
+            if (EpubBook.Metadata(root, path).Cover || EpubBook.Cover(root, path) != null || EpubBook.Chapter(root, path, 0).Count != 2)
+                throw new Exception("A broken optional cover hid readable EPUB content.");
+            var metadataStart = package.IndexOf("<metadata>", StringComparison.Ordinal);
+            var metadataEnd = package.IndexOf("</metadata>", StringComparison.Ordinal) + "</metadata>".Length;
+            Replace(location, package.Remove(metadataStart, metadataEnd - metadataStart));
+            if (EpubBook.Metadata(root, path) != (Path.GetFileNameWithoutExtension(path), "", "", true) || EpubBook.Chapter(root, path, 0).Count != 2)
+                throw new Exception("An EPUB without descriptive tags must remain catalogable and readable.");
             Replace(location, package.Replace("../text/Some%20words.xhtml#opening", "../../../outside.xhtml"));
             Reject<InvalidDataException>(() => EpubBook.Chapter(root, path, 0));
             Replace(location, package);

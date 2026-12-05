@@ -20,9 +20,13 @@
     <noscript><p class="notice">Enable JavaScript to browse and read ebooks.</p></noscript>
     <section id="shelf" aria-labelledby="shelf-title">
       <h1 id="shelf-title" tabindex="-1">Ebooks</h1>
-      <label class="ebook-location">Library <select id="ebook-location"><option value="library">Ebooks</option><option value="unsorted">Unsorted ebooks</option></select></label>
+      <div class="ebook-filters">
+        <label>Library <select id="ebook-location"><option value="library">Ebooks</option><option value="unsorted">Unsorted ebooks</option></select></label>
+        <label>Category <select id="ebook-category"><option>All categories</option></select></label>
+        <label>Sort by <select id="ebook-sort"><option value="title">Title</option><option value="author">Author</option><option value="category">Category</option></select></label>
+      </div>
       <form id="search-books" class="search-bar" role="search" action="/ebooks.html">
-        <label class="sr-only" for="query">Search ebooks by title or author</label><input id="query" name="q" type="search" placeholder="Search by title or author"><button type="submit">Search</button><a id="clear-search" class="button-link" href="/ebooks.html" data-route>Clear</a>
+        <label class="sr-only" for="query">Search ebooks by title, author or category</label><input id="query" name="q" type="search" placeholder="Search by title, author or category"><button type="submit">Search</button><a id="clear-search" class="button-link" href="/ebooks.html" data-route>Clear</a>
       </form>
       <div id="ebook-selection" class="selection-toolbar" role="group" aria-label="Process unsorted ebooks" hidden>
         <span id="selection-count" role="status"></span>
@@ -55,14 +59,17 @@
     <p id="intake-scope"></p>
     <h3 id="queue-item" tabindex="-1"></h3>
     <form id="filing-hints" class="form-stack">
-      <label>Filing title<input id="filing-title" required></label>
-      <label>Filing author (optional)<input id="filing-author"></label>
-      <p class="muted">These names set the destination. They do not change the ebook’s contents.</p>
+      <label>Title (required)<input id="filing-title" maxlength="512" required></label>
+      <label>Author (optional)<input id="filing-author" maxlength="512"></label>
+      <label>Category (optional)<input id="filing-category" maxlength="512" placeholder="Uncategorized"></label>
+      <div><button type="button" id="search-matches">Search Open Library</button></div>
+      <p id="match-status" class="muted" role="status"></p>
+      <ul id="ebook-matches" aria-label="Open Library suggestions" hidden></ul>
       <div><button type="submit" id="preview-intake">Update preview</button></div>
     </form>
-    <dl><dt>Source · Unsorted ebooks</dt><dd id="intake-source"></dd><dt>Destination · Ebook library</dt><dd id="intake-destination"></dd></dl>
+    <dl id="intake-paths"><dt>Source · Unsorted ebooks</dt><dd id="intake-source"></dd><dt>Destination · Ebook library</dt><dd id="intake-destination"></dd></dl>
     <p id="intake-status" role="status"></p>
-    <div class="selection-primary"><button type="button" id="accept-intake" class="success" disabled>Accept and move</button><button type="button" id="skip-intake">Skip</button></div>
+    <div id="intake-actions" class="selection-primary"><button type="button" id="accept-intake" class="success" disabled>Accept and move</button><button type="button" id="skip-intake">Skip</button></div>
   </dialog>
 </body>
 </html>

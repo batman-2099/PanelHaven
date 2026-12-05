@@ -6,13 +6,13 @@ using static PanelHaven.Web.LibraryStore;
 
 namespace PanelHaven.Web;
 
-public sealed record EbookFilingRequest(string? Title = null, string? Author = null, string? Revision = null);
-public sealed record EbookFilingPreview(string Source, string Destination, string Revision);
+public sealed record EbookFilingRequest(string? Title = null, string? Author = null, string? Category = null, string? Revision = null);
+public sealed record EbookFilingPreview(string Source, string Destination, string Revision, string Title, string Author, string Category);
 
 public sealed partial class EbookLibrary
 {
     private sealed record Filing(Entry Entry, string Destination, string Hash, long Length, long Ticks,
-        ArchiveStat SourceStat, ArchiveSecurity Security, byte[]? Acl, EbookFilingPreview Preview);
+        ArchiveStat SourceStat, ArchiveSecurity Security, byte[]? Acl, EbookMetadata? Saved, EbookFilingPreview Preview);
 
     private static FileOperationConflictException Changed() => new("The ebook or filing destination changed. Preview again before processing.");
 
@@ -53,7 +53,6 @@ public sealed partial class EbookLibrary
         if (!OperatingSystem.IsLinux()) throw new FileOperationConflictException("Safe ebook filing requires Linux filesystem support.");
         if (sorted.Roots.Length == 0) throw new FileOperationConflictException("Configure a sorted ebook library before filing.");
         var entry = Find(incoming, id) ?? throw Changed();
-        if (request?.Title is not null && string.IsNullOrWhiteSpace(request.Title)) throw new ArgumentException("Enter a filing title.");
 
         EnsureSafePath(entry.Root, entry.Path);
         using var directory = OpenDeletionDirectory(entry.Path);
@@ -65,20 +64,24 @@ public sealed partial class EbookLibrary
         var length = input.Length;
         if (length == 0) throw Changed();
         var hash = ArchiveHash(input, token);
-        var (title, author, _) = entry.Info.Format == "epub" ? EpubBook.Metadata(entry.Root, entry.Path)
-            : (Path.GetFileNameWithoutExtension(entry.Path), "", false);
-        title = FilingComponent(request?.Title ?? title);
-        author = (request?.Author ?? author).Trim();
+        var (title, author, category, _) = entry.Detected.Format == "epub" ? EpubBook.Metadata(entry.Root, entry.Path)
+            : (Path.GetFileNameWithoutExtension(entry.Path), "", "", false);
+        using var db = new SqliteConnection(connectionString);
+        db.Open();
+        var saved = ReadMetadata(db, id);
+        var review = Reviewed(request?.Title ?? saved?.Title ?? title, request?.Author ?? saved?.Author ?? author,
+            request?.Category ?? saved?.Category ?? category);
         var root = sorted.Roots[0];
         EnsureSafePath(root, root);
-        var destination = Path.Combine(root, author.Length == 0 ? "" : FilingComponent(author), title + "." + entry.Info.Format);
+        var destination = Path.Combine(root, review.Author.Length == 0 ? "" : FilingComponent(review.Author),
+            FilingComponent(review.Title) + "." + entry.Detected.Format);
         var folderStamp = IntakeDestinationStamp(root, destination);
         if (FileEntryExists(destination)) throw new FileOperationConflictException("The filing destination already exists. Change the title or author; nothing was replaced.");
         if (Stat(-100, entry.Path).SecurityStamp != stat.SecurityStamp) throw Changed();
-        var revision = FileRevision(new { entry.Path, destination, length, ticks, hash, security, folderStamp,
+        var revision = FileRevision(new { entry.Path, destination, length, ticks, hash, security, folderStamp, saved, review,
             stat.DeviceMajor, stat.DeviceMinor, stat.Inode, stat.ChangeSeconds, stat.ChangeNanoseconds });
-        return new(entry, destination, hash, length, ticks, stat, security, acl,
-            new(Path.GetRelativePath(entry.Root, entry.Path), Path.GetRelativePath(root, destination), revision));
+        return new(entry, destination, hash, length, ticks, stat, security, acl, saved,
+            new(Path.GetRelativePath(entry.Root, entry.Path), Path.GetRelativePath(root, destination), revision, review.Title, review.Author, review.Category));
     }
 
     public EbookFilingPreview PreviewIntake(string id, EbookFilingRequest? request = null, CancellationToken token = default)
@@ -147,13 +150,18 @@ public sealed partial class EbookLibrary
             using var db = new SqliteConnection(connectionString);
             db.Open();
             using var transaction = db.BeginTransaction(deferred: false);
+            if (ReadMetadata(db, id, transaction) != plan.Saved) throw Changed();
             using var migrate = db.CreateCommand();
             migrate.Transaction = transaction;
-            // A former occupant of either path must not donate progress to the next occupant.
-            migrate.CommandText = "DELETE FROM ebook_positions WHERE book_id=$dest; UPDATE ebook_positions SET book_id=$dest WHERE book_id=$src";
+            migrate.CommandText = """
+                DELETE FROM ebook_metadata WHERE book_id=$src;
+                DELETE FROM ebook_positions WHERE book_id=$dest;
+                UPDATE ebook_positions SET book_id=$dest WHERE book_id=$src;
+                """;
             migrate.Parameters.AddWithValue("$src", id);
             migrate.Parameters.AddWithValue("$dest", destId);
             migrate.ExecuteNonQuery();
+            WriteMetadata(db, transaction, destId, plan.Preview.Title, plan.Preview.Author, plan.Preview.Category);
             EnsureSafePath(root, canonicalStage);
             if (Stat(-100, source).SecurityStamp != plan.SourceStat.SecurityStamp || !SameFile(Stat(-100, canonicalStage), stageStat)) throw Changed();
             if (!RenameOrLinkNoReplace(stage, target))

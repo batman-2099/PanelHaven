@@ -534,7 +534,7 @@ public sealed partial class LibraryStore
                 throw new UnauthorizedAccessException("Source path contains a symbolic link or reparse point.");
     }
 
-    private static FileStream OpenArchive(string root, string path, string? formatPath = null)
+    internal static FileStream OpenArchive(string root, string path, string? formatPath = null)
     {
         EnsureSafePath(root, path);
         var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -543,7 +543,7 @@ public sealed partial class LibraryStore
             EnsureSafePath(root, path);
             if (file.Length < 22 || file.Length > MaxArchiveBytes)
                 throw new InvalidDataException($"Comicbook size {file.Length} bytes is outside the allowed range 22–{MaxArchiveBytes} bytes.");
-            if (Path.GetExtension(formatPath ?? path).ToLowerInvariant() is not (".cbz" or ".zip")) return file;
+            if (Path.GetExtension(formatPath ?? path).ToLowerInvariant() is not (".cbz" or ".zip" or ".epub")) return file;
             // Bound the central directory before ZipArchive materializes it. ZIP64/multidisk are deliberately unsupported.
             var tail = new byte[(int)Math.Min(file.Length, 65557)];
             file.Position = file.Length - tail.Length;
@@ -570,6 +570,11 @@ public sealed partial class LibraryStore
             if (!valid) throw new InvalidDataException("ZIP end-of-central-directory record is missing or its comment length is invalid.");
             file.Position = 0;
             return file;
+        }
+        catch (Exception ex) when (ex is ArchiveFeatureException or EndOfStreamException && Path.GetExtension(formatPath ?? path).Equals(".epub", StringComparison.OrdinalIgnoreCase))
+        {
+            file.Dispose();
+            throw new InvalidDataException("Encrypted or malformed EPUB archive.", ex);
         }
         catch { file.Dispose(); throw; }
     }

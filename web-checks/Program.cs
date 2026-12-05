@@ -9,6 +9,9 @@ if (args is ["--archive-write-crash-child", var mode, var fixture])
     return;
 }
 
+EpubChecks.Run();
+EbookLibraryChecks.Run();
+Console.WriteLine("PASS: ebook parsing, catalog isolation and private reading positions.");
 LibraryChecks.Run();
 Console.WriteLine("PASS: archive import, natural ordering, metadata preservation, isolated progress and unsafe archive rejection.");
 await KavitaImportChecks.RunAsync();

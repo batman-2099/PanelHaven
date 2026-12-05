@@ -29,7 +29,7 @@ public sealed partial class LibraryStore
     private sealed record ArchivePlan(ArchiveCatalog Catalog, string Root, long Size, long Ticks,
         ArchiveSecurity Security, ArchiveWritePreview Preview,
         Dictionary<string, byte[]> Replacements);
-    private sealed record ArchiveSecurity(UnixFileMode? Mode, FileAttributes Attributes, uint? Owner, uint? Group,
+    internal sealed record ArchiveSecurity(UnixFileMode? Mode, FileAttributes Attributes, uint? Owner, uint? Group,
         string? ExtendedAttributesHash = null);
 
     [StructLayout(LayoutKind.Explicit, Size = 256)]
@@ -234,7 +234,7 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static ArchiveSecurity ArchiveWritePermissions(string root, string path, bool preserveInode = false)
+    internal static ArchiveSecurity ArchiveWritePermissions(string root, string path, bool preserveInode = false)
     {
         EnsureSafePath(root, path);
         var attributes = File.GetAttributes(path);
@@ -385,14 +385,14 @@ public sealed partial class LibraryStore
         finally { ArchiveClose(descriptor); }
     }
 
-    private static FileStream NewPrivateFile(string path)
+    internal static FileStream NewPrivateFile(string path)
     {
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         return new FileStream(path, options);
     }
 
-    private static string ArchiveHash(FileStream stream, CancellationToken cancellationToken)
+    internal static string ArchiveHash(FileStream stream, CancellationToken cancellationToken)
     {
         stream.Position = 0;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -412,7 +412,7 @@ public sealed partial class LibraryStore
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    private static long CopyArchiveBytes(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
+    internal static long CopyArchiveBytes(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(81920);
         try

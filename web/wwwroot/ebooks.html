@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Panel Haven: Ebooks</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/ebooks.css">
+  <script type="module" src="/ebooks.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="/#library" aria-label="Panel Haven library"><img class="brand-mark" src="/icon.svg" width="40" height="40" alt=""><img class="brand-wordmark" src="/wordmark.svg" width="176" height="28" alt=""></a>
+    <a class="button-link" href="/#library">Comic library</a>
+  </header>
+  <main id="main" tabindex="-1">
+    <noscript><p class="notice">Enable JavaScript to browse and read ebooks.</p></noscript>
+    <section id="shelf" aria-labelledby="shelf-title">
+      <h1 id="shelf-title" tabindex="-1">Ebooks</h1>
+      <label class="ebook-location">Library <select id="ebook-location"><option value="library">Ebooks</option><option value="unsorted">Unsorted ebooks</option></select></label>
+      <form id="search-books" class="search-bar" role="search" action="/ebooks.html">
+        <label class="sr-only" for="query">Search ebooks by title or author</label><input id="query" name="q" type="search" placeholder="Search by title or author"><button type="submit">Search</button><a id="clear-search" class="button-link" href="/ebooks.html" data-route>Clear</a>
+      </form>
+      <div id="ebook-selection" class="selection-toolbar" role="group" aria-label="Process unsorted ebooks" hidden>
+        <span id="selection-count" role="status"></span>
+        <button id="clear-selection" type="button" disabled>Clear selection</button>
+        <button id="process-ebooks" type="button" class="primary" aria-haspopup="dialog" disabled>Process current page…</button>
+      </div>
+      <p id="queue-result" role="status" hidden></p>
+      <div class="shelf-summary"><p id="catalog-status" class="muted" role="status">Loading ebooks…</p><nav id="catalog-pages" aria-label="Ebook library pages" hidden><a class="button-link" id="shelf-prev" data-route>Previous</a><a class="button-link" id="shelf-next" data-route>Next</a></nav></div>
+      <ul id="book-list" class="book-grid" aria-label="Ebooks"></ul>
+    </section>
+    <section id="ebook-reader" aria-labelledby="book-title" hidden>
+      <header class="reading-heading"><a id="back-to-ebooks" class="button-link" href="/ebooks.html" data-route>Back to ebooks</a><h1 id="book-title" tabindex="-1">Ebook reader</h1></header>
+      <div id="reader-tools" hidden>
+        <form id="reader-page" aria-label="Reading navigation">
+          <button id="previous" type="button">Previous</button>
+          <label><span id="unit">Page</span> <input id="page-number" type="number" min="1" step="1" inputmode="numeric" required> <span id="page-total"></span></label>
+          <button type="submit" class="quiet">Go</button><button id="next" type="button">Next</button>
+        </form>
+        <label id="font-control">Text size <select id="font-size"><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select></label>
+        <label id="zoom-control" hidden>Zoom <select id="zoom"><option value="1">Fit width</option><option value="1.25">125% of fit</option><option value="1.5">150% of fit</option><option value="2">200% of fit</option></select></label>
+      </div>
+      <p id="reading-status" class="muted" role="status"></p>
+      <div id="reading-area" role="region" aria-label="Book content" tabindex="0"></div>
+    </section>
+    <p class="notice error" id="load-error" role="alert" hidden><span id="load-message"></span> <button type="button" id="retry">Try again</button></p>
+    <p class="notice error" id="save-error" role="alert" hidden>Reading position was not saved. <button type="button" id="retry-save">Retry save</button></p>
+  </main>
+  <dialog id="intake-dialog" class="dialog-compact" aria-labelledby="intake-title" aria-describedby="intake-scope">
+    <div class="dialog-heading"><h2 id="intake-title" tabindex="-1" autofocus>Process ebooks</h2><button type="button" id="cancel-intake" class="quiet">Cancel</button></div>
+    <p id="intake-scope"></p>
+    <h3 id="queue-item" tabindex="-1"></h3>
+    <form id="filing-hints" class="form-stack">
+      <label>Filing title<input id="filing-title" required></label>
+      <label>Filing author (optional)<input id="filing-author"></label>
+      <p class="muted">These names set the destination. They do not change the ebook’s contents.</p>
+      <div><button type="submit" id="preview-intake">Update preview</button></div>
+    </form>
+    <dl><dt>Source · Unsorted ebooks</dt><dd id="intake-source"></dd><dt>Destination · Ebook library</dt><dd id="intake-destination"></dd></dl>
+    <p id="intake-status" role="status"></p>
+    <div class="selection-primary"><button type="button" id="accept-intake" class="success" disabled>Accept and move</button><button type="button" id="skip-intake">Skip</button></div>
+  </dialog>
+</body>
+</html>

@@ -111,7 +111,7 @@ public sealed partial class LibraryStore
         return FileRevision(new { Availability = reader.GetString(0), PageOrder = reader.IsDBNull(1) ? null : reader.GetString(1) });
     }
 
-    private static SafeFileHandle OpenDeletionDirectory(string path)
+    internal static SafeFileHandle OpenDeletionDirectory(string path)
     {
         const int flags = 0x10000 | 0x20000 | 0x80000; // O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
         var descriptor = ArchiveOpen("/", flags);
@@ -130,7 +130,7 @@ public sealed partial class LibraryStore
         catch { ArchiveClose(descriptor); throw; }
     }
 
-    private static FileStream OpenDeletionSource(SafeFileHandle directory, string path)
+    internal static FileStream OpenDeletionSource(SafeFileHandle directory, string path)
     {
         var descriptor = FileOpenDirectoryAt(directory.DangerousGetHandle().ToInt32(), Path.GetFileName(path), 0x20000 | 0x80000 | 0x800);
         if (descriptor < 0) throw new UnauthorizedAccessException();

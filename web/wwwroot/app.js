@@ -5689,6 +5689,11 @@ $("search-form").addEventListener("submit", (event) => { event.preventDefault();
 $("clear-search").addEventListener("click", () => { $("search").value = ""; changeLibrary(); });
 $("search").addEventListener("search", () => { if (!$("search").value) changeLibrary(); });
 $("library-location").addEventListener("change", () => {
+  if ($("library-location").value === "ebooks") {
+    $("library-location").value = catalogLocation;
+    location.assign("/ebooks.html");
+    return;
+  }
   const hash = $("library-location").value === "unsorted" ? "#unsorted" : "#library";
   if (location.hash !== hash) { location.hash = hash; return; }
   setCatalogLocation($("library-location").value);

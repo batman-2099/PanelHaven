@@ -761,7 +761,7 @@ function openBookGroup(book, key, section) {
   libraryReturnFocus = key;
   rememberCatalogView();
   history.pushState(null, "", location.href);
-  groupOrigin = { key, page: libraryPage, closedSections: [...closedSections], advancedFilter,
+  groupOrigin = { key, page: libraryPage, closedSections: [...closedSections], advancedFilter, volume: book.volume ?? -1,
     filters: Object.fromEntries(catalogControls.map(id => [id, $(id).value])) };
   groupKey = book.key;
   sectionKey = section;
@@ -828,6 +828,8 @@ async function loadLibrary(focusResults = false) {
   if ($("book-rating").value !== "") query.set("rating", $("book-rating").value);
   if (advancedFilter && !series) query.set("filter", JSON.stringify(advancedFilter));
   if (groupKey !== null) query.set("groupKey", groupKey);
+  if (groupKey !== null && $("stack-by").value === "series" && groupOrigin?.volume != null)
+    query.set("groupVolume", groupOrigin.volume);
   if (sectionKey !== null) query.set("sectionKey", sectionKey);
   try {
     const url = seriesRoot
@@ -860,6 +862,8 @@ async function loadLibrary(focusResults = false) {
       cover.dataset.libraryFocus = grouping
         ? itemSection === null ? `group:${book.key}` : `group:${JSON.stringify([itemSection, book.key])}`
         : `book:${book.id}`;
+      if (grouping && book.volume != null)
+        cover.dataset.libraryFocus = `volume:${JSON.stringify([itemSection, book.key, book.volume])}`;
       cover.setAttribute("aria-label", `${grouping ? "View" : "Open"} ${title}`);
       const image = document.createElement("img");
       image.alt = "";
@@ -971,7 +975,7 @@ async function loadLibrary(focusResults = false) {
         const card = textElement("article", "", "book-card missing-issue");
         const cover = textElement("div", "", "missing-issue-cover");
         cover.append(textElement("strong", label), textElement("span", range ? "Missing issues" : "Missing issue"));
-        card.append(cover, textElement(sections.length ? "h3" : "h2", `${groupLabel}, ${gap.volume === null ? "Volume unknown" : `Vol. ${gap.volume}`} ${label}`),
+        card.append(cover, textElement(sections.length ? "h3" : "h2", `${groupKey}, ${gap.volume === null ? "Volume unknown" : `Vol. ${gap.volume}`} ${label}`),
           textElement("p", "Not in this location", "muted"), missingIssueLink(result.items[anchor].series, number));
         placeholders.push(card);
         if (range) break;

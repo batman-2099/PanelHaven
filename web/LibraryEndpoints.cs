@@ -114,10 +114,10 @@ public static class LibraryEndpoints
         api.MapGet("/books", (LibraryStore store, ClaimsPrincipal user, string? q, int? page, int? pageSize,
             string? sort, string? direction, string? status, string? publisher, string? listId,
             string? availability, string? groupBy, string? groupKey, int? rating, string? location,
-            string? sectionBy, string? sectionKey, string? filter) =>
+            string? sectionBy, string? sectionKey, string? filter, int? groupVolume) =>
             Results.Ok(store.ListBooks(UserId(user), q, page ?? 1, pageSize ?? 48, sort ?? "series",
                 direction ?? "asc", status ?? "all", publisher, listId, availability ?? "all", groupBy ?? "none",
-                groupKey, rating, location ?? "library", sectionBy ?? "none", sectionKey, LibraryStore.ParseCatalogFilter(filter))));
+                groupKey, rating, location ?? "library", sectionBy ?? "none", sectionKey, LibraryStore.ParseCatalogFilter(filter), groupVolume)));
         api.MapGet("/book-filters", (LibraryStore store, string? location) => Results.Ok(new { publishers = store.ListPublishers(location ?? "library") }));
         api.MapGet("/book-groups", (LibraryStore store, ClaimsPrincipal user, string? q, string groupBy,
             int? page, int? pageSize, string? status, string? publisher, string? listId, string? availability,

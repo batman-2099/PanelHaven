@@ -347,6 +347,18 @@ public static class GroupChecks
                 "Series volumes filled each other's gaps or produced gaps across runs.");
             Check(store.ListMissingIssues(2, 1).Items.Single() == volumeReport.Items[1],
                 "Volume-specific report pagination changed run identity.");
+            foreach (var stacks in new[] { store.ListGroups("alice", null, "series"), store.ListSeriesShelf("alice", "newly-added") })
+            {
+                Check(stacks.Items.Select(s => s.Volume).SequenceEqual(new int?[] { null, 2021, 2025 }),
+                    "Same-name volumes merged or equivalent volume numbers split.");
+                foreach (var stack in stacks.Items)
+                {
+                    var members = store.ListBooks("alice", null, groupBy: "series", groupKey: stack.Key, groupVolume: stack.Volume ?? -1);
+                    Check(stack.Count == 2 && members.Total == 2 && members.MissingIssues.Single().Volume == stack.Volume
+                        && (stack.CoverId is null || members.Items.Any(b => b.Id == stack.CoverId)),
+                        "Stack count, cover, gaps or drilldown escaped its volume.");
+                }
+            }
             foreach (var direction in new[] { "asc", "desc" })
             {
                 var gaps = store.ListBooks("alice", null, sort: "number", direction: direction, groupBy: "series", groupKey: "Batman").MissingIssues;
@@ -380,7 +392,7 @@ public static class GroupChecks
                 foreach (var section in area.Sections)
                 foreach (var stack in area.Items.Skip(section.Start).Take(section.Count))
                     Check(scoped.ListBooks("alice", null, groupBy: "series", groupKey: stack.Key,
-                        sectionBy: "folder", sectionKey: section.Key, location: location).Total == stack.Count,
+                        sectionBy: "folder", sectionKey: section.Key, location: location, groupVolume: stack.Volume ?? -1).Total == stack.Count,
                         "Sectioned location drilldown escaped its area.");
                 Check(scoped.ListGroups("alice", null, "series", sectionBy: "folder", location: location,
                     listId: manual.Id).Items.Sum(group => group.Count) == (location == "library" ? 0 : 2),

@@ -190,7 +190,7 @@ Opening a stack creates a browser-history entry. **Browser Back** restores the o
 **ComicRack-style browse controls** are independent:
 
 - **Group by:** None, Series, Publisher, or Folder. Creates labeled sections with native collapse/expand controls. Sections are ordered alphabetically, with exact keys kept distinct. Collapse state survives refresh, arrangement changes, and browser history.
-- **Stack by:** None, Series, Publisher, or Folder. Combines matching comicbooks into an openable cover stack within each section. None shows individual comicbooks. Opening a stack retains both its section and stack keys: the same series under two publishers does not mix their books.
+- **Stack by:** None, Series, Publisher, or Folder. Series stacks keep each volume of a series separate within its section. Issues without a valid volume share their own stack for that series. Opening a stack shows only its members; None shows individual comicbooks.
 - **Sort by:** orders the comicbooks or stacks within each section. Direction applies to this order, not to the section headings. Issue numbers use natural ordering, so 2 precedes 10. A stack uses the lowest matching member value for ascending arrangement, or the highest for descending arrangement; ties use stable stack labels and keys. List order follows the selected manual list.
 
 The default is **Group by → Publisher / Stack by → Series / Sort by → Number**, ascending: publisher sections containing series stacks. Saved catalog views retain their selected controls. Inside a stack, **Back to stacks** restores its originating controls, page, collapse state, and focus.

@@ -246,7 +246,7 @@ public sealed partial class LibraryStore
                 if (sections is not null)
                     AppendSection(sections, reader.GetString(8), sectionBy, result.Items.Count);
                 int? volume = reader.IsDBNull(7) ? null : reader.GetInt32(7);
-                result.Items.Add(new BookGroup(reader.GetString(0), StackLabel(reader.GetString(1), volume), reader.GetInt32(2),
+                result.Items.Add(new BookGroup(reader.GetString(0), reader.GetString(1), reader.GetInt32(2),
                     reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4), reader.GetInt32(5),
                     reader.GetInt32(6), (int)(reader.GetInt64(6) * 100 / reader.GetInt64(2)), volume));
             }
@@ -254,7 +254,6 @@ public sealed partial class LibraryStore
         return result;
     }
 
-    private static string StackLabel(string series, int? volume) => volume is null ? series : $"{series}, Vol. {volume}";
 
     public BookGroupPage ListSeriesShelf(string user, string kind, int page = 1, int pageSize = 12)
     {
@@ -306,7 +305,7 @@ public sealed partial class LibraryStore
             while (reader.Read())
             {
                 int? volume = reader.IsDBNull(6) ? null : reader.GetInt32(6);
-                result.Add(new BookGroup(reader.GetString(0), StackLabel(reader.GetString(0), volume), reader.GetInt32(1),
+                result.Add(new BookGroup(reader.GetString(0), reader.GetString(0), reader.GetInt32(1),
                     reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt32(3), reader.GetInt32(4),
                     reader.GetInt32(5), (int)(reader.GetInt64(5) * 100 / reader.GetInt64(1)), volume));
             }

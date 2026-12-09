@@ -14,9 +14,39 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <a id="catalog-home" class="brand" href="#library" aria-label="Panel Haven library"><img class="brand-mark" src="/icon.svg" width="40" height="40" alt=""><img class="brand-wordmark" src="/wordmark.svg" width="176" height="28" alt=""></a>
+    <details id="browse-menu" hidden>
+      <summary aria-label="Browse library" title="Browse library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
+      <nav id="browse-nav" aria-label="Comic library">
+        <div role="group" aria-labelledby="nav-collection"><p id="nav-collection">Collection</p>
+          <button type="button" data-area="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zM11 4v16m3-15 4-1 4 15-4 1z"/></svg>Library</button>
+          <button type="button" data-area="archived"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/></svg>Archived</button>
+          <button type="button" data-area="unsorted"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 14 4-10h10l4 10v6H3zM3 14h5l2 3h4l2-3h5"/></svg>Unsorted</button>
+        </div>
+        <div role="group" aria-labelledby="nav-reading"><p id="nav-reading">Reading</p>
+          <button type="button" data-view="unread"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h13v17H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2m-2 15a2 2 0 0 1 2-2h12"/></svg>Unread</button>
+          <button type="button" data-view="in-progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1zm0 0v14"/></svg>In progress</button>
+          <button type="button" data-view="completed"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Completed</button>
+          <button type="button" data-view="on-deck"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h12v16H5zM9 8l4 4-4 4m11-9v12"/></svg>Next issue</button>
+          <button type="button" data-view="recently-updated"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Recently updated</button>
+          <button type="button" data-view="newly-added"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v14H3zm14 0v8m-4-4h8"/></svg>Newly added</button>
+        </div>
+        <div id="nav-list-section" role="group" aria-labelledby="nav-lists-title">
+          <p id="nav-lists-title">Reading lists</p>
+          <div id="nav-lists"></div>
+          <details class="reading-list-management compact-disclosure"><summary>Manage lists</summary>
+            <div class="reading-list-actions">
+              <button id="create-list" type="button" class="primary">New list</button>
+              <button id="edit-list" type="button" disabled>Edit list</button>
+              <button id="delete-list" type="button" class="danger" disabled>Delete list</button>
+              <button id="manage-list-folders" type="button">Manage list folders</button>
+            </div>
+          </details>
+        </div>
+      </nav>
+    </details>
     <div id="account" class="account" hidden>
       <details id="account-menu">
-        <summary aria-label="Account and administration menu" title="Menu"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></summary>
+        <summary aria-label="Account and administration menu" title="Account menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3-6 7.5-6s7 2 7.5 6"/></svg><span>Account</span></summary>
         <div class="account-menu-panel">
           <span id="username"></span>
           <button id="change-password" class="quiet" type="button">Change password</button>
@@ -44,7 +74,7 @@
           </section>
         </div>
       </details>
-      <button id="logout" class="quiet" type="button">Sign out</button>
+      <button id="logout" class="quiet" type="button" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4"/></svg><span>Sign out</span></button>
     </div>
   </header>
   <main id="main" tabindex="-1">
@@ -73,30 +103,32 @@
       </form>
     </section>
     <section id="library-view" aria-labelledby="library-title" hidden>
-      <h1 id="library-title" class="sr-only" tabindex="-1">Your library</h1>
-          <div class="library-controls">
-      <form id="search-form" class="search-bar" role="search"><label class="sr-only" for="search">Search comicbooks in this area</label><input id="search" name="q" type="search" placeholder="Search comicbooks"><button type="submit">Search</button><button id="clear-search" type="button" class="quiet">Clear</button><button id="refresh-library" type="button" class="quiet">Refresh</button></form>
-      <div class="catalog-browse">
-      <div class="library-filters" role="group" aria-label="Browse comicbooks">
-        <label>Reading lists<select id="reading-list"><option value="">All books</option></select></label>
-          <details class="reading-list-management compact-disclosure"><summary>Manage lists</summary>
-            <div class="reading-list-actions">
-              <button id="create-list" type="button" class="primary">New list</button>
-              <button id="edit-list" type="button" disabled>Edit list</button>
-              <button id="delete-list" type="button" class="danger" disabled>Delete list</button>
-              <button id="manage-list-folders" type="button">Manage list folders</button>
-            </div>
-          </details>
-        <label id="library-location-filter">Location<select id="library-location"><option value="library" selected>Library</option><option value="archived">Archived</option><option value="unsorted">Unsorted</option></select></label>
-        <label id="reading-status-filter">View<select id="book-status" aria-describedby="reading-status-hint"><optgroup label="Reading status"><option value="all">All books</option><option value="unread">Unread</option><option value="in-progress">In progress</option><option value="completed">Completed</option></optgroup><optgroup label="Series discovery"><option value="on-deck" data-series-view>Next issue</option><option value="recently-updated" data-series-view>Recently updated series</option><option value="newly-added" data-series-view>Newly added series</option></optgroup></select></label>
+      <div class="catalog-heading">
+        <h1 id="library-title" tabindex="-1">Your library</h1>
+        <form id="search-form" class="search-bar" role="search">
+          <label class="catalog-search-field">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+            <span class="sr-only">Search comicbooks in this area</span>
+            <input id="search" name="q" type="search" placeholder="Search comicbooks">
+          </label>
+          <button type="submit">Search</button><button id="clear-search" type="button" class="quiet">Clear</button><button id="refresh-library" type="button" class="quiet">Refresh</button>
+        </form>
       </div>
-      <details id="catalog-arrangement" class="compact-disclosure" open><summary>Arrange</summary><div class="library-filters">
+      <div class="library-controls">
+      <details id="catalog-arrangement" class="compact-disclosure" open><summary>Browse &amp; arrange</summary>
+      <div class="catalog-browse">
+        <select id="reading-list" hidden><option value="">All books</option></select>
+        <input id="library-location" type="hidden" value="library">
+        <select id="book-status" hidden><option value="all">All books</option><option value="unread">Unread</option><option value="in-progress">In progress</option><option value="completed">Completed</option><option value="on-deck" data-series-view>Next issue</option><option value="recently-updated" data-series-view>Recently updated series</option><option value="newly-added" data-series-view>Newly added series</option></select>
+      <div class="library-filters">
         <label>Group by<select id="group-by" title="Divide results into labeled sections"><option value="none">None</option><option value="series">Series</option><option value="publisher" selected>Publisher</option><option value="folder">Folder</option></select></label>
         <label>Stack by<select id="stack-by" title="Combine matching comicbooks into cover stacks"><option value="none">None</option><option value="series" selected>Series</option><option value="publisher">Publisher</option><option value="folder">Folder</option></select></label>
         <label>Sort by<select id="book-sort"><option value="series">Series</option><option value="title">Title</option><option value="number" selected>Number</option><option value="publisher">Publisher</option><option value="pageCount">Page count</option><option value="personalRating">My rating</option><option value="list">List order</option></select></label>
-      </div></details>
       </div>
+      </div>
+      </details>
       <p id="reading-status-hint" class="muted" hidden>Series discovery uses fixed criteria and order instead of your browsing filters. <button id="return-to-browse" type="button" class="quiet" hidden>Return to previous browse view</button></p>
+      <div class="catalog-tools">
       <details id="advanced-filters" class="compact-disclosure"><summary>Filters &amp; display <span id="active-filter-count">(No active filters)</span></summary><div class="library-filters">
         <label>Direction<select id="sort-direction"><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
         <label>My rating<select id="book-rating"><option value="">All ratings</option><option value="0">0 (Unrated)</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select></label>
@@ -105,6 +137,11 @@
         <label>Items per page<select id="page-size"><option value="24">24</option><option value="48" selected>48</option><option value="96">96</option></select></label>
       </div><div class="actions filter-actions"><button id="edit-advanced-filters" type="button" aria-haspopup="dialog">Advanced filters…</button><button id="clear-filters" type="button" class="quiet">Clear filters</button></div><p id="advanced-filter-summary" class="muted" role="status">No advanced rules applied.</p></details>
       <button id="process-unsorted" type="button" class="primary" hidden>Process Unsorted…</button>
+      <nav class="library-pagination catalog-pagination" aria-label="Library pages">
+        <div id="group-navigation" hidden><button id="back-to-groups" type="button" class="quiet">Back to stacks</button><span id="group-label"></span><button id="add-series-to-list" type="button" aria-haspopup="dialog" hidden>Add series to list…</button></div>
+        <div class="library-pagination"><button id="previous-books" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page" role="status" tabindex="-1">Page 1 of 1</span><button id="next-books" type="button" aria-label="Next library page" disabled>Next</button></div>
+      </nav>
+      </div>
       <div class="selection-toolbar" role="group" aria-label="Selected books" hidden>
         <p class="selection-hint">Selection mode: covers select or deselect comicbooks. Clear selection to read; Details remains available.</p>
         <div class="selection-primary">
@@ -128,11 +165,7 @@
       </div>
       <p id="management-status" role="status" tabindex="-1"></p>
       <p id="library-status" class="muted" role="status" tabindex="-1"></p>
-      <nav class="library-pagination catalog-pagination" aria-label="Library pages">
-        <div id="group-navigation" hidden><button id="back-to-groups" type="button" class="quiet">Back to stacks</button><span id="group-label"></span><button id="add-series-to-list" type="button" aria-haspopup="dialog" hidden>Add series to list…</button></div>
-        <div class="library-pagination"><button id="previous-books" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page" role="status" tabindex="-1">Page 1 of 1</span><button id="next-books" type="button" aria-label="Next library page" disabled>Next</button></div>
-      </nav>
-          </div>
+      </div>
       <div id="books" class="book-grid" aria-label="Books"></div>
       <nav class="library-pagination library-pagination-bottom" aria-label="Library pages, bottom"><button id="previous-books-bottom" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page-bottom">Page 1 of 1</span><button id="next-books-bottom" type="button" aria-label="Next library page" disabled>Next</button></nav>
     </section>

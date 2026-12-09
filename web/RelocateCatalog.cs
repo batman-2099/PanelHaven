@@ -104,9 +104,7 @@ public sealed partial class LibraryStore
                 // Validate the archive, not just a stale catalog fingerprint, before accepting any mapping.
                 var metadata = archive.ReadMetadata(default);
                 var freshBook = metadata.Book is null ? null : ReadXml(metadata.Book, "ComicBook", default);
-                var freshInfo = metadata.Info is null ? new XDocument(new XElement("ComicInfo")) : ReadXml(metadata.Info, "ComicInfo", default);
-                if (metadata.Info is null && freshBook is not null)
-                    foreach (var element in freshBook.Root!.Elements()) freshInfo.Root!.Add(new XElement(element));
+                var freshInfo = ReadCatalogInfo(metadata.Info, freshBook, default);
                 file.Position = 0;
                 var hash = Convert.ToHexString(SHA256.HashData(file));
                 if (file.Length != version.Size || ReadSourceVersion(destinationRoot, destination) != version)
@@ -137,13 +135,15 @@ public sealed partial class LibraryStore
                 var bookXml = oldEdited ? oldBook : oldBook ?? freshBook?.ToString(SaveOptions.DisableFormatting);
                 var edited = oldEdited;
                 var conflict = "";
-                command.CommandText = "SELECT id,edited,info_xml,book_xml FROM books WHERE path=$path AND id<>$old";
+                command.CommandText = "SELECT id,edited,info_xml,book_xml,content_hash FROM books WHERE path=$path AND id<>$old";
                 using (var reader = command.ExecuteReader())
                 {
                     if (reader.Read())
                     {
                         destinationId = reader.GetString(0);
-                        if (reader.GetBoolean(1))
+                        if (reader.IsDBNull(4) || !hash.Equals(reader.GetString(4), StringComparison.OrdinalIgnoreCase))
+                            conflict = "destination catalog hash missing or differs from destination file";
+                        else if (reader.GetBoolean(1))
                         {
                             var destinationInfo = reader.GetString(2);
                             var destinationBook = reader.IsDBNull(3) ? null : reader.GetString(3);
@@ -198,7 +198,8 @@ public sealed partial class LibraryStore
                 if (Encoding.UTF8.GetByteCount(infoXml) > MaxXmlBytes) throw new InvalidDataException("Metadata exceeds the catalog limit.");
                 var historyPaths = RelocationPaths(db, transaction, id, destinationId, source, from, to);
                 var info = ParseXml(infoXml, "ComicInfo").Root!;
-                string Field(string name) => info.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value ?? "";
+                RefuseUnverifiedLegacyInfo(info, freshBook?.Root, metadata.Info is null);
+                string Field(string name) => info.Element(info.Name.Namespace + name)?.Value ?? "";
                 var title = Field("Title");
                 if (string.IsNullOrWhiteSpace(title)) title = Path.GetFileNameWithoutExtension(destination);
                 if (apply)

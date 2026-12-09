@@ -303,7 +303,6 @@ let metadataBulk = false;
 let metadataDirty = false;
 let metadataBusy = false;
 let metadataPage = null;
-let metadataReturn = null;
 let metadataPreview = null;
 let metadataReportPage = 1;
 let metadataReportPages = 1;
@@ -376,7 +375,7 @@ const browseNav = $("browse-nav");
 function updateBrowseNavigation() {
   const reading = catalogLocation === "library" && browseNav.querySelector(`[data-view="${$("book-status").value}"]`);
   const listId = $("reading-list").value;
-  const list = listId && browseNav.querySelector(`[data-list="${CSS.escape(listId)}"]`);
+  const list = catalogLocation === "library" && listId && browseNav.querySelector(`[data-list="${CSS.escape(listId)}"]`);
   const current = !$("library-view").hidden && (list || reading || browseNav.querySelector(`[data-area="${catalogLocation}"]`));
   const previous = browseNav.querySelector("[aria-current]");
   if (previous === current) return;
@@ -562,7 +561,7 @@ function showLogin() {
   readingLists = [];
   listsGeneration++;
   metadataGeneration++;
-  metadataPage = metadataReturn = null;
+  metadataPage = null;
   metadataReportGeneration++;
   metadataReportPage = metadataReportPages = 1;
   $("metadata-report-kind").value = "all";
@@ -3188,16 +3187,16 @@ function openMetadata(ids, bulk = false) {
     report: $("metadata-report-dialog").open, selection: [...selectedBooks] };
   const hash = `#metadata/${ids.map(encodeURIComponent).join(",")}${bulk ? "?bulk=1" : ""}`;
   cancelIntakeRequest();
-  metadataPage = { hash, origin };
+  metadataPage = { hash, origin, catalog: catalogReturn };
   for (const dialog of dialogs) dialog.close();
   history.pushState({ returnCatalog: catalogReturn, metadataOrigin: origin }, "", hash);
   scheduleRoute();
 }
 
-async function restoreMetadataOrigin(hash, generation) {
-  const context = metadataReturn;
-  metadataReturn = null;
+async function restoreMetadataOrigin(context, hash, generation) {
   if (!context || context.origin.hash !== hash || generation !== routeGeneration) return;
+  // Different history entries can use #library for different areas, filters or stacks.
+  if (context.catalog !== catalogReturn && JSON.stringify(context.catalog) !== JSON.stringify(catalogReturn)) return;
   if (context.origin.report) { $("metadata-report-dialog").showModal(); loadMetadataReport(); }
   if (context.origin.bookId) {
     await openDetails(context.origin.bookId);
@@ -5500,7 +5499,7 @@ async function leaveReader() {
   }
 }
 
-async function route(hash, generation, destination) {
+async function route(hash, generation, destination, metadataReturn) {
   if (!session || session.mustChangePassword) return;
   const epoch = authEpoch;
   const returned = history.state?.returnCatalog;
@@ -5526,7 +5525,7 @@ async function route(hash, generation, destination) {
     $("password-form").reset();
     $("change-password").hidden = false;
     if (metadataMatch && session.role === "admin") {
-      metadataPage ||= { hash, origin: history.state?.metadataOrigin ?? { hash: catalogLocation === "unsorted" ? "#unsorted" : "#library" } };
+      metadataPage ||= { hash, catalog: catalogReturn, origin: history.state?.metadataOrigin ?? { hash: catalogLocation === "unsorted" ? "#unsorted" : "#library" } };
       await loadMetadataEditor(metadataMatch[1].split(","), !!metadataMatch[2]);
       return;
     }
@@ -5592,7 +5591,7 @@ async function route(hash, generation, destination) {
       if (activeList()?.kind === "smart") clearSelection();
       const search = await loadLibrary();
       if (epoch === authEpoch && generation === routeGeneration) await restoreLibraryFocus(libraryReturnFocus, search);
-      if (epoch === authEpoch && generation === routeGeneration) await restoreMetadataOrigin(hash, generation);
+      if (epoch === authEpoch && generation === routeGeneration) await restoreMetadataOrigin(metadataReturn, hash, generation);
       return;
     }
     if (match[2]) setCatalogLocation(match[2]);
@@ -5623,7 +5622,7 @@ async function route(hash, generation, destination) {
     renderReader();
     renderBookmarks();
     $("reader-view").scrollIntoView({ block: "start" });
-    await restoreMetadataOrigin(hash, generation);
+    await restoreMetadataOrigin(metadataReturn, hash, generation);
   } catch (error) {
     if (epoch !== authEpoch || generation !== routeGeneration || hash !== location.hash) return;
     if (currentBook) history.replaceState(null, "", `#reader/${encodeURIComponent(currentBook.id)}?location=${catalogLocation}`);
@@ -5637,10 +5636,7 @@ async function route(hash, generation, destination) {
     if (metadataPage?.hash === hash) {
       const context = metadataPage;
       resetMetadataEditor();
-      if (context.origin.hash === location.hash) {
-        metadataReturn = context;
-        await restoreMetadataOrigin(location.hash, generation);
-      }
+      await restoreMetadataOrigin(context, location.hash, generation);
     }
     if (epoch === authEpoch && generation === routeGeneration) showError(error);
   }
@@ -5661,12 +5657,13 @@ function scheduleRoute(destination = null) {
     return;
   }
   if (kavitaImport) resetKavitaImport();
+  let metadataReturn;
   if (metadataPage && hash !== metadataPage.hash) {
     if (!leaveMetadata()) {
       if (!destination) history.replaceState({ returnCatalog: catalogReturn, metadataOrigin: metadataPage.origin }, "", metadataPage.hash);
       return;
     }
-    if (!destination && hash === metadataPage?.origin.hash) metadataReturn = metadataPage;
+    if (!destination) metadataReturn = metadataPage;
     resetMetadataEditor();
   }
   if (deletionBusy) {
@@ -5697,7 +5694,7 @@ function scheduleRoute(destination = null) {
   searchGeneration++;
   finishLibraryLoading();
   if (!destination) publisherGeneration++;
-  route(hash, generation, destination).catch((error) => {
+  route(hash, generation, destination, metadataReturn).catch((error) => {
     if (epoch === authEpoch && generation === routeGeneration) showError(error);
   });
 }

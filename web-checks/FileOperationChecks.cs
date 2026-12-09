@@ -223,6 +223,11 @@ public static class FileOperationChecks
             File.WriteAllBytes(path, changed);
             File.SetLastWriteTimeUtc(path, ticks);
             Reject<FileOperationConflictException>(() => store.ApplyFileMove(id, new(0, createdFolder, "renamed.cbz", preview.Revision, true)));
+            var changedPreview = store.PreviewFileMove(id, new(0, createdFolder, "renamed.cbz"));
+            Check(!changedPreview.CanApply, "A fresh move preview accepted uncataloged bytes with unchanged size, timestamp and page count.");
+            Reject<FileOperationConflictException>(() => store.ApplyFileMove(id, new(0, createdFolder, "renamed.cbz", changedPreview.Revision, true)));
+            Check(File.ReadAllBytes(path).SequenceEqual(changed) && !File.Exists(Path.Combine(createdPath, "renamed.cbz"))
+                && store.GetFileOperations(id).Count == 0, "Conflicted move modified files or reserved the book.");
             File.WriteAllBytes(path, original);
             File.SetLastWriteTimeUtc(path, ticks);
             var originalIdentity = Identity(path);
@@ -357,6 +362,15 @@ public static class FileOperationChecks
                 && store.GetFileOperations(id).Single().Id == pending.Id
                 && (long)Sql("SELECT COUNT(*) FROM file_operations")! == 1,
                 "Migration lost committed legacy reversal, retained completed parents, or split identity.");
+            // procfs is readable but refuses directory fsync, even as root. Nothing is created there.
+            var proc = "/proc/" + Environment.ProcessId;
+            var retryStore = new LibraryStore(database, [.. roots, proc]);
+            Sql("UPDATE file_operations SET source=$value WHERE book_id=$id", Path.Combine(proc, "absent.cbz"));
+            var retryPreview = retryStore.PreviewFileRecovery(id, pending.Id);
+            Check(retryPreview.CanApply, "Absent source fixture unexpectedly conflicted.");
+            Reject<IOException>(() => retryStore.RecoverFileOperation(id, pending.Id, new(retryPreview.Revision, true)));
+            Check(retryStore.GetFileOperations(id).Single().Id == pending.Id, "Failed source-directory flush retired the pending move.");
+            Sql("UPDATE file_operations SET source=$value WHERE book_id=$id", pendingSource);
             recovery = store.PreviewFileRecovery(id, pending.Id);
             store.RecoverFileOperation(id, pending.Id, new(recovery.Revision, true));
             Check(store.GetFileOperations(id).Count == 0 && (long)Sql("SELECT COUNT(*) FROM file_operations")! == 0

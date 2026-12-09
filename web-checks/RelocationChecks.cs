@@ -226,6 +226,40 @@ public static class RelocationChecks
                 && Sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_metadata_edits'") is null,
                 "Older-schema apply failed, lost private state, or initialized the optional table.");
             Check(!RelocateCatalog.Run(new ConfigurationBuilder().Build(), directory, [to]), "Normal startup was treated as relocation.");
+            var legacyFrom = Directory.CreateDirectory(Path.Combine(directory, "legacy-from")).FullName;
+            var legacyTo = Directory.CreateDirectory(Path.Combine(directory, "legacy-to")).FullName;
+            var original = Path.Combine(legacyFrom, "legacy.cbz");
+            using (var archive = ZipFile.Open(original, ZipArchiveMode.Create))
+            {
+                using (var page = archive.CreateEntry("1.png").Open()) page.Write(png);
+                using var writer = new StreamWriter(archive.CreateEntry("ComicBook.xml").Open());
+                writer.Write("<ComicBook xmlns='urn:comic' xmlns:x='urn:extension'><x:Title>Extension</x:Title><Title>Canonical</Title></ComicBook>");
+            }
+            var previousStore = new LibraryStore(database, [legacyFrom]);
+            previousStore.ScanAsync(default).GetAwaiter().GetResult();
+            var previousId = Id(legacyFrom, "legacy");
+            File.Copy(original, Path.Combine(legacyTo, "legacy.cbz"));
+            var next = new LibraryStore(database, [legacyTo]);
+            next.ScanAsync(default).GetAwaiter().GetResult();
+            var nextId = Id(legacyTo, "legacy");
+            next.SaveRating("reader", nextId, new(4));
+            var hash = Sql("SELECT content_hash FROM books WHERE id=$id", ("$id", previousId));
+            foreach (var stale in new string?[] { new string('B', 64), null })
+            {
+                Sql("UPDATE books SET content_hash=$hash WHERE id=$id", ("$hash", stale), ("$id", nextId));
+                foreach (var apply in new[] { false, true })
+                {
+                    var result = Run(apply, legacyFrom, legacyTo, [legacyTo]);
+                    Check(result.Contains("CONFLICT " + previousId) && result.Contains("destination catalog hash")
+                        && Id(legacyFrom, "legacy") == previousId && Id(legacyTo, "legacy") == nextId
+                        && next.GetBook("reader", nextId).PersonalRating == 4 && next.GetBook("reader", previousId).PersonalRating == 0,
+                        "Unverified destination identity merged private state: " + result);
+                }
+            }
+            Sql("UPDATE books SET content_hash=$hash WHERE id=$id", ("$hash", hash), ("$id", nextId));
+            Check(Run(true, legacyFrom, legacyTo, [legacyTo]).Contains("applied=1 merged=1")
+                && next.GetBook("reader", previousId).Title == "Canonical" && next.GetMetadata(previousId).Fields["Title"] == "Canonical",
+                "Relocation did not project namespaced legacy-only metadata consistently with import.");
         }
         finally
         {

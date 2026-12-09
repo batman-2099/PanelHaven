@@ -6,6 +6,7 @@ namespace PanelHaven.Web;
 public sealed class ThumbnailStore(LibraryStore library, string cacheDirectory) : IDisposable
 {
     private const long MaxPixels = 32_000_000;
+    private const int MaxCacheBytes = 1024 * 1024; // Revision plus a JPEG rendered at most 320 × 480.
     // ponytail: two fixed lanes bound decode memory and serialize each book without a per-book lock registry.
     private readonly SemaphoreSlim[] gates = [new(1, 1), new(1, 1)];
 
@@ -63,10 +64,12 @@ public sealed class ThumbnailStore(LibraryStore library, string cacheDirectory) 
         try
         {
             using var cached = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var length = cached.Length;
+            if (length > MaxCacheBytes) return null;
             using var reader = new BinaryReader(cached, Encoding.UTF8, leaveOpen: true);
             if (reader.ReadString() == revision)
             {
-                bytes = new byte[checked((int)(cached.Length - cached.Position))];
+                bytes = new byte[checked((int)(length - cached.Position))];
                 await cached.ReadExactlyAsync(bytes, cancellationToken);
             }
         }

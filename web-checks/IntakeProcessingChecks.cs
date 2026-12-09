@@ -254,6 +254,16 @@ internal static class IntakeProcessingChecks
                 File.Delete(output);
                 File.Move(output + ".owned", output);
             }
+            if (checkpoint == "cleaned" && !replacement && !historical)
+            {
+                // The unlink is visible, but recovery cannot confirm it is durable while the parent is offline.
+                Directory.Move(fixture.Unsorted, fixture.Unsorted + ".offline");
+                var interrupted = restarted.GetIntakeProcessing(fixture.Id);
+                Check(!interrupted.CanRecover, "A committed cleanup with an offline source directory was offered for recovery.");
+                Reject<FileOperationConflictException>(() => restarted.RecoverIntakeProcessing(fixture.Id, new(interrupted.Revision, true)));
+                Check(restarted.GetIntakeProcessing(fixture.Id).State == "pending", "Recovery retired intake without flushing the absent source's directory.");
+                Directory.Move(fixture.Unsorted + ".offline", fixture.Unsorted);
+            }
             result = restarted.GetIntakeProcessing(fixture.Id);
             result = restarted.RecoverIntakeProcessing(fixture.Id, new(result.Revision, true));
             Check(result.State == (checkpoint == "cleaned" ? "completed" : "failed") && !result.CanRecover,

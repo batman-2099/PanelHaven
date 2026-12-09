@@ -96,8 +96,7 @@ public static class DataRelocation
         try
         {
             // Reuse the validated SQLite snapshot and complete key-ring copy, including committed WAL state.
-            var options = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["backup"] = stage }).Build();
-            StateMaintenance.Run(options, source);
+            StateMaintenance.Backup(source, stage);
             using var gate = StateMaintenance.AcquireBackupGate(source);
             foreach (var entry in Directory.EnumerateFileSystemEntries(source))
             {

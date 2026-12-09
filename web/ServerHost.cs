@@ -76,6 +76,10 @@ public sealed class ServerHost(string settingsPath, string bootstrapDataPath)
             if (backup.Enabled) throw new ArgumentException("Enabled backups require a destination.");
             return;
         }
+        var rawDestination = backup.Destination.AsSpan();
+        foreach (var component in rawDestination.SplitAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]))
+            if (rawDestination[component].SequenceEqual(".."))
+                throw new ArgumentException("The backup destination must not contain '..' path components.");
         var destination = DataRelocation.SafePath(backup.Destination);
         var excluded = settings.Libraries.Concat(new[] { settings.ArchivePath, settings.UnsortedPath }.OfType<string>())
             .Concat(new[] { settings.DataPath, settings.DataPath + ".state.lock", settings.DataPath + ".backup.lock",

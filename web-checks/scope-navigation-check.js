@@ -4,24 +4,29 @@
   const $ = id => document.getElementById(id);
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   const menu = $('browse-menu'), nav = $('browse-nav');
-  const session = await fetch('/api/session').then(response => response.json());
+  const response = await fetch('/api/session');
+  assert(response.ok, 'Could not load session.');
+  const session = await response.json();
   if (!session.authenticated || session.mustChangePassword) {
     assert(menu.hidden && $('admin-actions').hidden && $('account-menu').hidden, 'Restricted session exposes navigation or administration.');
     assert($('logout').checkVisibility() === !!session.authenticated, 'Required-password users must still be able to sign out.');
     console.log('PASS: navigation is unavailable in a restricted session.');
     return;
   }
-  assert(!$('library-view').hidden && !menu.hidden && $('library-location').value === 'library' && $('book-status').value === 'all' && !$('books').hasAttribute('aria-busy') && !document.querySelector('dialog[open]'), 'Start in Library with All books and no dialog open.');
+  const titles = { library: 'Your library', archived: 'Archived comicbooks', unsorted: 'Unsorted intake' };
+  const loaded = () => /^Page \d+ of \d+$/.test($('library-page').textContent);
+  assert(!$('library-view').hidden && !menu.hidden && $('library-title').textContent === titles.library && $('book-status').value === 'all' && !$('books').hasAttribute('aria-busy') && loaded() && !document.querySelector('dialog[open]'), 'Start in a successfully loaded Library with All books and no dialog open.');
   $('account-menu').open = true;
   assert($('server-settings').checkVisibility() === (session.role === 'admin') && $('change-password').checkVisibility(), 'Account menu does not respect this role.');
   $('account-menu').open = false;
   const waitForScope = async (area, view, selector) => {
     const deadline = Date.now() + 10000;
-    while (location.hash !== (area === 'unsorted' ? '#unsorted' : '#library') || $('library-location').value !== area || $('book-status').value !== view || $('books').hasAttribute('aria-busy') || !nav.querySelector(`${selector}[aria-current="page"]`)) {
+    while (location.hash !== (area === 'unsorted' ? '#unsorted' : '#library') || $('library-title').textContent !== titles[area] || $('book-status').value !== view || $('books').hasAttribute('aria-busy') || !nav.querySelector(`${selector}[aria-current="page"]`)) {
       if (Date.now() > deadline) throw new Error(`Did not restore ${area}/${view} with the correct URL, filters and active destination.`);
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     assert(nav.querySelectorAll('[aria-current]').length === 1, 'More than one active destination.');
+    assert(loaded(), `${area}/${view}: ${$('library-status').textContent}`);
   };
   const choose = async (area, view, selector) => {
     if (!menu.open) menu.querySelector('summary').click();

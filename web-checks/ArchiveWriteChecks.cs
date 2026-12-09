@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -208,6 +209,11 @@ public static class ArchiveWriteChecks
             var store = new LibraryStore(database, [directory]);
             Check(store.ScanAsync(default).GetAwaiter().GetResult().Added == 1, "Archive write fixture did not import.");
             var id = store.ListBooks("owner", null).Items.Single().Id;
+            if (OperatingSystem.IsWindows())
+            {
+                using var otherReader = File.OpenRead(path);
+                Reject<IOException>(() => store.PreviewArchiveWrite(id));
+            }
             var empty = store.PreviewArchiveWrite(id);
             Check(!empty.CanApply && empty.Entries.Count == 0 && empty.Changes.Count == 0, "Unedited archive was not a no-op.");
             Check(store.ApplyArchiveWrite(id, new(empty.Revision, true)).BookId == id
@@ -228,6 +234,29 @@ public static class ArchiveWriteChecks
                 Check(store.GetPage(id, 0).Bytes.SequenceEqual(png), "Reader source version/page payload was not refreshed safely.");
             }
             store.EditMetadata(id, new(new() { ["Title"] = "Edited" }, new() { ["Keep"] = "new" }));
+            var central = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(original.Length - "Archive comment".Length - 22 + 16));
+            foreach (var damage in new[] { "central length", "matching prefix", "bad CRC" })
+            {
+                var damaged = original.ToArray();
+                if (damage != "bad CRC") BinaryPrimitives.WriteUInt32LittleEndian(damaged.AsSpan(central + 24), 1);
+                if (damage == "matching prefix")
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(damaged.AsSpan(22), 1);
+                    // Both declarations and their CRC agree on the first PNG byte, but deflate contains the entire page.
+                    BinaryPrimitives.WriteUInt32LittleEndian(damaged.AsSpan(14), 0x4666d409);
+                    BinaryPrimitives.WriteUInt32LittleEndian(damaged.AsSpan(central + 16), 0x4666d409);
+                }
+                if (damage == "bad CRC") { damaged[14] ^= 1; damaged[central + 16] ^= 1; }
+                File.WriteAllBytes(path, damaged);
+                Reject<InvalidDataException>(() =>
+                {
+                    var proposal = store.PreviewArchiveWrite(id);
+                    store.ApplyArchiveWrite(id, new(proposal.Revision, true));
+                });
+                Check(File.ReadAllBytes(path).SequenceEqual(damaged) && store.GetBook("owner", id).Availability == "available"
+                    && !Directory.EnumerateFiles(directory, ".panelhaven-*.tmp").Any(), $"{damage}: failed rewrite changed the original or left a reservation/stage.");
+            }
+            File.WriteAllBytes(path, original);
             var preview = store.PreviewArchiveWrite(id);
             Check(preview.CanApply && preview.Changes.Any(change => change.Field == "Title" && change.Before == "Original" && change.After == "Edited")
                 && preview.Changes.Any(change => change.Custom && change.Field == "Keep" && change.After == "new")
@@ -354,7 +383,11 @@ public static class ArchiveWriteChecks
             // A newer external extension must survive an older edited catalog overlay.
             var external = Path.Combine(directory, "external.tmp");
             using (var source = ZipFile.OpenRead(path))
-            using (var destination = ZipFile.Open(external, ZipArchiveMode.Create))
+            using (var file = File.Create(external))
+            using (var digest = SHA256.Create())
+            // Non-seekable output makes ZipArchive use data descriptors instead of patching the local sizes.
+            using (var streaming = new CryptoStream(file, digest, CryptoStreamMode.Write))
+            using (var destination = new ZipArchive(streaming, ZipArchiveMode.Create))
                 foreach (var entry in source.Entries)
                 {
                     using var input = entry.Open();

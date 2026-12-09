@@ -61,6 +61,10 @@ internal static class ServerSettingsChecks
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { Urls = ["http://localhost:0"] }, null, false, null, false));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { Urls = ["https://localhost:5099"] }, null, false, null, false));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { Backup = reduced.Backup with { Keep = 0 } }, null, false, null, false));
+            Reject<ArgumentException>(() => restarted.Update(1, reduced with
+            {
+                Backup = new(true, Path.Combine(directory, "parent", "..", "backups"), "03:00", 14)
+            }, null, false, null, false));
             foreach (var invalid in new[] { "", "relative", Path.Combine(directory, "parent", "..", "archived"), "bad\npath",
                 reduced.Libraries[0], Path.Combine(reduced.Libraries[0], "child"), directory, reduced.DataPath,
                 Path.Combine(reduced.DataPath, "child"), reduced.DataPath + ".state.lock", reduced.DataPath + ".backup.lock",

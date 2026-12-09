@@ -91,6 +91,13 @@ public sealed partial class LibraryStore
 
     private ArchivePlan PlanArchiveWrite(ArchiveCatalog catalog, CancellationToken cancellationToken)
     {
+        var plan = ReadArchiveWritePlan(catalog, cancellationToken);
+        CheckArchiveSource(plan, cancellationToken);
+        return plan;
+    }
+
+    private ArchivePlan ReadArchiveWritePlan(ArchiveCatalog catalog, CancellationToken cancellationToken)
+    {
         using (var db = Open()) RefusePendingFileOperation(db, catalog.Id);
         if (Path.GetExtension(catalog.Path).ToLowerInvariant() is not (".cbz" or ".zip"))
             throw new ArgumentException("Comicbook metadata write-back is supported only for CBZ/ZIP files.");
@@ -110,7 +117,7 @@ public sealed partial class LibraryStore
         var afterInfo = beforeInfo is null ? new XDocument(desiredInfo) : new XDocument(beforeInfo);
         var afterBook = beforeBook is null ? desiredBook is null ? null : new XDocument(desiredBook) : new XDocument(beforeBook);
         MergeEmbeddedMetadata(afterInfo.Root!, afterBook?.Root, desiredInfo.Root!, desiredBook?.Root,
-            catalog.PageEdits, catalog.PageCount, archive.Pages.Count);
+            catalog.PageEdits, catalog.PageCount, archive.Pages.Count, beforeInfo is null);
         var replacements = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var entries = new List<ArchiveMetadataEntry>();
         source.Position = 0;
@@ -142,10 +149,6 @@ public sealed partial class LibraryStore
         Diff(beforeValues.Fields, afterValues.Fields, false);
         Diff(beforeValues.Custom, afterValues.Custom, true);
         var revision = FileRevision(new { catalog, hash, version.Size, version.Ticks, security, entries });
-        using var latest = OpenArchive(root, catalog.Path);
-        if (ArchiveWritePermissions(root, catalog.Path, preserveInode: true) != security
-            || ReadSourceVersion(root, catalog.Path) != version || ArchiveHash(latest, cancellationToken) != hash)
-            throw new ArchiveWriteConflictException();
         return new(catalog, root, version.Size, version.Ticks, security,
             new(catalog.Id, catalog.Title, SourceLocation(catalog.Path).Location, revision, hash,
                 changes, entries, replacements.Count != 0), replacements);
@@ -206,8 +209,8 @@ public sealed partial class LibraryStore
                 staged = null;
                 FlushArchivePath(Path.GetDirectoryName(plan.Catalog.Path)!, true);
                 var version = ReadSourceVersion(plan.Root, plan.Catalog.Path);
-                using var current = OpenArchive(plan.Root, plan.Catalog.Path);
-                if (ArchiveHash(current, default) != writtenHash) throw new ArchiveWriteConflictException();
+                using (var current = OpenArchive(plan.Root, plan.Catalog.Path))
+                    if (ArchiveHash(current, default) != writtenHash) throw new ArchiveWriteConflictException();
                 if (ArchiveWritePermissions(plan.Root, plan.Catalog.Path, preserveInode: true) != plan.Security)
                     throw new UnauthorizedAccessException("Published comicbook security did not verify.");
                 var (location, folder) = SourceLocation(plan.Catalog.Path);
@@ -431,31 +434,64 @@ public sealed partial class LibraryStore
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
+    // ZipArchiveEntry.Open caps deflate output at the declared length. For a destructive rewrite,
+    // bound the compressed input instead and let CopyArchiveBytes check the actual expanded length.
+    private sealed class PackedZipStream(FileStream file, long end) : Stream
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            file.Read(buffer, offset, (int)Math.Min(count, end - file.Position));
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+    }
+
     private static void WriteArchiveStage(string root, string path, Dictionary<string, byte[]> replacements,
         FileStream output, CancellationToken cancellationToken)
     {
-        using var input = OpenArchive(root, path);
+        var payloads = new List<(long Offset, ushort Method)>();
+        using var input = OpenArchive(root, path, zipPayloads: payloads);
         using var source = new ZipArchive(input, ZipArchiveMode.Read, true);
         using (var destination = new ZipArchive(output, ZipArchiveMode.Create, true))
         {
             destination.Comment = source.Comment;
             var pending = new Dictionary<string, byte[]>(replacements, StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in source.Entries)
+            for (var i = 0; i < source.Entries.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var entry = source.Entries[i];
+                var (offset, method) = payloads[i];
+                input.Position = offset;
+                var packed = new PackedZipStream(input, offset + entry.CompressedLength);
+                using Stream original = method switch
+                {
+                    0 => packed,
+                    8 => new DeflateStream(packed, CompressionMode.Decompress),
+                    9 => new SharpCompress.Compressors.Deflate64.Deflate64Stream(packed, SharpCompress.Compressors.CompressionMode.Decompress),
+                    _ => throw new InvalidDataException("Unsupported ZIP compression method.")
+                };
                 var target = destination.CreateEntry(entry.FullName, CompressionLevel.Optimal);
                 target.LastWriteTime = entry.LastWriteTime;
                 target.ExternalAttributes = entry.ExternalAttributes;
                 target.Comment = entry.Comment;
+                pending.Remove(entry.FullName, out var replacement);
                 using (var stream = target.Open())
                 {
-                    if (pending.Remove(entry.FullName, out var replacement)) stream.Write(replacement);
-                    else
+                    using var replacedCrc = replacement is null ? null : new SharpCompress.Crypto.Crc32Stream(Stream.Null);
+                    if (CopyArchiveBytes(original, (Stream?)replacedCrc ?? stream, entry.Length, cancellationToken) != entry.Length)
+                        throw new InvalidDataException("Truncated ZIP entry.");
+                    if (replacement is not null)
                     {
-                        using var original = entry.Open();
-                        if (CopyArchiveBytes(original, stream, entry.Length, cancellationToken) != entry.Length) throw new InvalidDataException();
+                        if (replacedCrc!.Crc != entry.Crc32) throw new InvalidDataException("ZIP entry checksum mismatch.");
+                        stream.Write(replacement);
                     }
                 }
+                if (replacement is null && target.Crc32 != entry.Crc32) throw new InvalidDataException("ZIP entry checksum mismatch.");
                 if (output.Length > MaxArchiveBytes) throw new InvalidDataException("Written comicbook exceeds the 1 GiB limit.");
             }
             foreach (var (name, bytes) in pending)

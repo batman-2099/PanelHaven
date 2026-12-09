@@ -405,9 +405,7 @@ public sealed partial class LibraryStore
         var metadata = archive.ReadMetadata(cancellationToken);
         stage = "metadata-xml";
         var legacy = metadata.Book is null ? null : ReadXml(metadata.Book, "ComicBook", cancellationToken);
-        var info = metadata.Info is null ? new XDocument(new XElement("ComicInfo")) : ReadXml(metadata.Info, "ComicInfo", cancellationToken);
-        if (metadata.Info is null && legacy is not null)
-            foreach (var element in legacy.Root!.Elements()) info.Root!.Add(new XElement(element));
+        var info = ReadCatalogInfo(metadata.Info, legacy, cancellationToken);
         var infoXml = info.ToString(SaveOptions.DisableFormatting);
         if (Encoding.UTF8.GetByteCount(infoXml) > MaxXmlBytes)
             throw new InvalidDataException($"Normalized ComicInfo XML exceeds the {MaxXmlBytes}-byte metadata limit.");
@@ -534,7 +532,8 @@ public sealed partial class LibraryStore
                 throw new UnauthorizedAccessException("Source path contains a symbolic link or reparse point.");
     }
 
-    private static FileStream OpenArchive(string root, string path, string? formatPath = null)
+    private static FileStream OpenArchive(string root, string path, string? formatPath = null,
+        List<(long Offset, ushort Method)>? zipPayloads = null)
     {
         EnsureSafePath(root, path);
         var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -563,7 +562,7 @@ public sealed partial class LibraryStore
                     || count == 0 || count > MaxEntries || directorySize > 16 * 1024 * 1024
                     || (long)directoryOffset + directorySize != file.Length - tail.Length + i)
                     throw new InvalidDataException($"Invalid ZIP directory layout: multidisk/ZIP64, empty directory, more than {MaxEntries} entries, directory over 16 MiB, or directory offset/size mismatch.");
-                ValidateZipHeaders(file, directoryOffset, count);
+                ValidateZipHeaders(file, directoryOffset, count, zipPayloads);
                 valid = true;
                 break;
             }
@@ -574,7 +573,8 @@ public sealed partial class LibraryStore
         catch { file.Dispose(); throw; }
     }
 
-    private static void ValidateZipHeaders(FileStream file, long directoryOffset, int count)
+    private static void ValidateZipHeaders(FileStream file, long directoryOffset, int count,
+        List<(long Offset, ushort Method)>? payloads = null)
     {
         Span<byte> header = stackalloc byte[46], local = stackalloc byte[30];
         file.Position = directoryOffset;
@@ -600,8 +600,16 @@ public sealed partial class LibraryStore
             if (BinaryPrimitives.ReadUInt32LittleEndian(local) != 0x04034b50
                 || BinaryPrimitives.ReadUInt16LittleEndian(local[6..]) != flags)
                 throw new InvalidDataException($"ZIP entry {entry} has an invalid local-header signature or inconsistent flags.");
+            var method = BinaryPrimitives.ReadUInt16LittleEndian(header[10..]);
+            // With bit 3 set the CRC and sizes are supplied after the payload, not in the local header.
+            if (BinaryPrimitives.ReadUInt16LittleEndian(local[8..]) != method
+                || (flags & 8) == 0 && !local[14..26].SequenceEqual(header[16..28]))
+                throw new InvalidDataException($"ZIP entry {entry} has inconsistent compression, size or CRC declarations.");
             file.Position += BinaryPrimitives.ReadUInt16LittleEndian(local[26..]);
             ValidateZipExtra(file, BinaryPrimitives.ReadUInt16LittleEndian(local[28..]));
+            if (file.Position + BinaryPrimitives.ReadUInt32LittleEndian(header[20..]) > directoryOffset)
+                throw new InvalidDataException($"ZIP entry {entry} payload overlaps the central directory.");
+            payloads?.Add((file.Position, method));
             file.Position = next;
         }
     }
@@ -646,6 +654,14 @@ public sealed partial class LibraryStore
         _ => false
     };
 
+
+    private static XDocument ReadCatalogInfo(byte[]? bytes, XDocument? legacy, CancellationToken cancellationToken)
+    {
+        if (bytes is not null) return ReadXml(bytes, "ComicInfo", cancellationToken);
+        var book = legacy?.Root;
+        return new XDocument(new XElement((book?.Name.Namespace ?? XNamespace.None) + "ComicInfo",
+            book?.Attributes().Where(attribute => attribute.IsNamespaceDeclaration), book?.Elements()));
+    }
 
     private static XDocument ReadXml(byte[] bytes, string rootName, CancellationToken cancellationToken)
     {

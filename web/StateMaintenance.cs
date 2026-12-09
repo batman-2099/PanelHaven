@@ -60,36 +60,41 @@ public static class StateMaintenance
                 throw new ArgumentException("--apply-relocation must be true or false; omit it for a preview.");
         }
         var requested = backup ?? live ?? restore;
-        if (requested is not null)
-        {
-            if (string.IsNullOrWhiteSpace(requested)) throw new ArgumentException("Backup and restore require a directory path.");
-            dataPath = SafePath(dataPath);
-            var other = SafePath(requested);
-            if (Contains(dataPath, other) || Contains(other, dataPath)
-                || other.Equals(dataPath + ".state.lock", PathComparison)
-                || other.Equals(dataPath + ".backup.lock", PathComparison))
-                throw new ArgumentException("State and backup directories must be separate, non-overlapping trees.");
-        }
+        if (requested is not null) ValidatePaths(dataPath, requested);
         return live is not null;
+    }
+
+    private static (string, string) ValidatePaths(string dataPath, string requested)
+    {
+        if (string.IsNullOrWhiteSpace(requested)) throw new ArgumentException("Backup and restore require a directory path.");
+        dataPath = SafePath(dataPath);
+        var other = SafePath(requested);
+        if (DataRelocation.Overlaps(dataPath, other) || other.Equals(dataPath + ".state.lock", PathComparison)
+            || other.Equals(dataPath + ".backup.lock", PathComparison))
+            throw new ArgumentException("State and backup directories must be separate, non-overlapping trees.");
+        return (dataPath, other);
     }
 
     public static bool Run(IConfiguration configuration, string dataPath)
     {
         ValidateOptions(configuration, dataPath);
         var backup = configuration["backup"] ?? configuration["backup-live"];
-        var restore = configuration["restore"];
-        if (backup is null && restore is null) return false;
-        dataPath = SafePath(dataPath);
-        var other = SafePath(backup ?? restore!);
-        using var gate = AcquireBackupGate(dataPath);
-        if (backup is not null) Backup(dataPath, other);
-        else Restore(other, dataPath);
-        Console.WriteLine(backup is not null ? $"Backup completed: {other}" : $"Restore completed: {dataPath}");
+        if (backup is not null) Backup(dataPath, backup);
+        else if (configuration["restore"] is { } restore)
+        {
+            (dataPath, restore) = ValidatePaths(dataPath, restore);
+            using var gate = AcquireBackupGate(dataPath);
+            Restore(restore, dataPath);
+            Console.WriteLine($"Restore completed: {dataPath}");
+        }
+        else return false;
         return true;
     }
 
-    private static void Backup(string source, string destination)
+    internal static void Backup(string source, string destination)
     {
+        (source, destination) = ValidatePaths(source, destination);
+        using var gate = AcquireBackupGate(source);
         if (Path.Exists(destination)) throw new IOException("Backup destination already exists; nothing will be overwritten.");
         var stage = CreateStage(destination);
         try
@@ -99,6 +104,7 @@ public static class StateMaintenance
             LibraryStore.FlushArchivePath(Path.GetDirectoryName(destination)!, true);
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true); }
+        Console.WriteLine($"Backup completed: {destination}");
     }
 
     private static void Restore(string source, string destination)
@@ -286,9 +292,6 @@ public static class StateMaintenance
         }
         return full;
     }
-
-    private static bool Contains(string parent, string child) => child.Equals(parent, PathComparison)
-        || child.StartsWith(Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar, PathComparison);
 
     private static void CreatePrivateDirectory(string path)
     {

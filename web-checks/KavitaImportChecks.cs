@@ -143,6 +143,7 @@ public static class KavitaImportChecks
             var tooManyEntries = Zip(Enumerable.Range(0, 10001).Select(index => (index.ToString(), Array.Empty<byte>())).ToArray());
             await Expect(413, () => Preview(tooManyEntries));
             var largeDeclaration = Zip([("kavita.db", new byte[100])]);
+            BinaryPrimitives.WriteUInt32LittleEndian(largeDeclaration.AsSpan(22), 512U * 1024 * 1024 + 1);
             for (var offset = 0; offset < largeDeclaration.Length - 46; offset++)
                 if (BinaryPrimitives.ReadUInt32LittleEndian(largeDeclaration.AsSpan(offset)) == 0x02014b50)
                 {
@@ -151,6 +152,7 @@ public static class KavitaImportChecks
                 }
             await Expect(413, () => Preview(largeDeclaration));
             var badChecksum = (byte[])backup.Clone();
+            badChecksum[14] ^= 1;
             for (var offset = 0; offset < badChecksum.Length - 46; offset++)
                 if (BinaryPrimitives.ReadUInt32LittleEndian(badChecksum.AsSpan(offset)) == 0x02014b50)
                 {

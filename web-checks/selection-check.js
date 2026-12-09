@@ -1,7 +1,7 @@
-// Run in the browser console on an idle library with at least two readable books.
+// Run in the browser console on an idle catalog area with at least two readable books.
 // For held real list-write regressions, use only a DISPOSABLE server and set:
 // window.panelHavenSelectionCheck = { disposable: true, bookIds: ["A", "B"], listId: "manual-list-id" };
-// Both readable fixtures must be on the current page and in that manual list. The check deletes the list.
+// Both Library fixtures must belong to the manual list; one Archived book not in that list is also required. The check deletes the list.
 (async () => {
   const $ = id => document.getElementById(id);
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -12,7 +12,9 @@
       await new Promise(resolve => setTimeout(resolve, 50));
     }
   };
-  assert(!$("library-view").hidden && !document.querySelector("dialog[open]"), "Start on the idle library page.");
+  const area = { "Your library": "library", "Archived comicbooks": "archived", "Unsorted intake": "unsorted" }[$("library-title").textContent];
+  assert(area && !$("library-view").hidden && !document.querySelector("dialog[open]"), "Start on the idle library page.");
+  $("catalog-arrangement").open = true;
   $("clear-selection").click();
   $("group-by").value = "none";
   $("stack-by").value = "none";
@@ -38,7 +40,7 @@
     assert(document.querySelector(".selection-toolbar").hidden, "Deselecting the last book must leave selection mode.");
     cover.click();
     await waitFor(() => !$("reader-view").hidden && $("page-stage").querySelector(".reader-page"));
-    assert(location.hash === `#reader/${encodeURIComponent(second.dataset.bookId)}?location=${$("library-location-filter").hidden ? "unsorted" : $("library-location").value}` && !second.checked && !$("details-dialog").open, "Outside selection mode, a cover must open the reader directly and retain its area.");
+    assert(location.hash === `#reader/${encodeURIComponent(second.dataset.bookId)}?location=${area}` && !second.checked && !$("details-dialog").open, "Outside selection mode, a cover must open the reader directly and retain its area.");
     console.log("PASS: cover selection mode, toggling, and direct reader navigation.");
   } finally {
     if ($("details-dialog").open) $("details-dialog").querySelector("[data-close]").click();
@@ -60,6 +62,8 @@
   const checkbox = id => $("books").querySelector(`[data-book-id="${CSS.escape(id)}"]`);
   const select = id => { assert(checkbox(id), "Fixture must be visible on this page."); checkbox(id).click(); };
   const changeList = async id => {
+    $("advanced-filters").open = true;
+    assert($("reading-list").checkVisibility(), "The in-area reading list filter must be reachable.");
     $("reading-list").value = id;
     $("reading-list").dispatchEvent(new Event("change", { bubbles: true }));
     await waitFor(idle);
@@ -82,6 +86,44 @@
     return response;
   };
   try {
+    const chooseArea = async (area, title) => {
+      $("browse-menu").open = true;
+      $("browse-nav").querySelector(`[data-area="${area}"]`).click();
+      await waitFor(() => idle() && $("library-title").textContent === title);
+      $("catalog-arrangement").open = true;
+      $("stack-by").value = "none";
+      $("stack-by").dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(idle);
+    };
+    await chooseArea("archived", "Archived comicbooks");
+    const archived = [...$("books").querySelectorAll("[data-book-id]")].find(input => !list.bookIds.includes(input.dataset.bookId));
+    assert(archived, "An Archived comic not already in the disposable list is required.");
+    const archivedId = archived.dataset.bookId;
+    archived.click();
+    document.querySelector(".selection-tools").open = true;
+    $("add-to-list").value = config.listId;
+    $("add-to-list").dispatchEvent(new Event("change", { bubbles: true }));
+    $("add-list-books").click();
+    await waitFor(() => idle() && !archived.isConnected && $("management-status").textContent.includes("added to the list"));
+    await changeList(config.listId);
+    assert(checkbox(archivedId) && !checkbox(a) && !checkbox(b), "The in-area list must show its Archived member, not Library members.");
+    const status = checkbox(archivedId).closest(".book-card").querySelector(".book-status").textContent;
+    const view = status === "Unread" ? "unread" : status === "Completed" ? "completed" : "in-progress";
+    const setStatus = async value => {
+      assert($("book-status").checkVisibility(), "The in-area reading status must be reachable.");
+      $("book-status").value = value;
+      $("book-status").dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(idle);
+    };
+    await setStatus(view === "completed" ? "unread" : "completed");
+    assert(!checkbox(archivedId), "A mismatched status must exclude the Archived list member.");
+    await setStatus(view);
+    assert(checkbox(archivedId) && $("reading-list").value === config.listId && $("library-title").textContent === "Archived comicbooks", "Status must filter the list without switching areas.");
+    select(archivedId);
+    $("remove-list-books").click();
+    await waitFor(() => idle() && !checkbox(archivedId) && !$("delete-list").disabled);
+    assert(!(await originalFetch(listPath).then(response => response.json())).bookIds.includes(archivedId), "Removing the Archived member must persist.");
+    await chooseArea("library", "Your library");
     await changeList(config.listId);
     select(a);
     heldPath = `${listPath}/books`; heldMethod = "DELETE";
@@ -129,6 +171,9 @@
 
     heldPath = listPath; heldMethod = "DELETE";
     window.confirm = message => message.startsWith("Delete reading list") || originalConfirm(message);
+    $("browse-menu").open = true;
+    document.querySelector(".reading-list-management").open = true;
+    assert($("delete-list").checkVisibility(), "List management must remain reachable from the browse menu.");
     $("delete-list").click();
     await waitFor(() => release);
     await changeList("");
@@ -137,7 +182,7 @@
     await waitFor(() => !release && ![...$("reading-list").options].some(option => option.value === config.listId));
     assert($("reading-list").value === "" && checkbox(b).checked && $("selection-count").textContent.startsWith("1 "),
       "Deleting a previous list must preserve the newer browsing context and selection.");
-    console.log("PASS: held real membership, order, and list-deletion responses preserve newer selections.");
+    console.log("PASS: Archived list/status filtering, real membership edits, and selection isolation during held list writes.");
   } finally {
     release?.();
     window.fetch = originalFetch;

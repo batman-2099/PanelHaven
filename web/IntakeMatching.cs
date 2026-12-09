@@ -48,18 +48,17 @@ public static class IntakeMatching
         var yearMatch = Regex.Match(name, @"[\[(]((?:19|20)\d{2})[\])]", Options);
         var year = yearMatch.Success ? Integer(yearMatch.Groups[1].Value) : null;
         name = Regex.Replace(name, @"\([^)]*\)|\[[^\]]*\]", " ", Options).Trim();
-        // A bare year is a hint only beside an issue, never the entire numeric series title (e.g. 2000 AD).
-        var bareYear = Regex.Match(name, @"\s((?:19|20)\d{2})\s+(?:#?\d|Special\b|Annual\b)", Options);
-        if (bareYear.Success)
+        // Infer a bare year only when no explicit year disambiguates the series and issue.
+        if (!year.HasValue)
         {
-            year ??= Integer(bareYear.Groups[1].Value);
-            name = name.Remove(bareYear.Groups[1].Index, bareYear.Groups[1].Length);
-        }
-        var trailingYear = Regex.Match(name, @"\s#?-?\d+(?:[./]\d+)?[a-z]*\s+((?:19|20)\d{2})\s*$", Options);
-        if (trailingYear.Success)
-        {
-            year ??= Integer(trailingYear.Groups[1].Value);
-            name = name.Remove(trailingYear.Groups[1].Index, trailingYear.Groups[1].Length).TrimEnd();
+            var bareYear = Regex.Match(name, @"\s((?:19|20)\d{2})\s+(?:#?\d|Special\b|Annual\b)", Options);
+            if (!bareYear.Success)
+                bareYear = Regex.Match(name, @"\s#?-?\d+(?:[./]\d+)?[a-z]*\s+((?:19|20)\d{2})\s*$", Options);
+            if (bareYear.Success)
+            {
+                year = Integer(bareYear.Groups[1].Value);
+                name = name.Remove(bareYear.Groups[1].Index, bareYear.Groups[1].Length).TrimEnd();
+            }
         }
         var issue = Regex.Match(name, @"(?:\s+#?|\s*#)(-?\d+(?:[./]\d+)?(?:[a-z]+)?|½|∞|nn|Special|Annual|FCBD|Alpha|Omega|Infinity)\s*$", Options);
         var number = issue.Success ? issue.Groups[1].Value : Field("Number");

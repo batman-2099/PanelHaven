@@ -22,6 +22,8 @@ internal static class IntakeMatchingChecks
         Check(IntakeMatching.Parse("Example v2020 001 (2026).cbr", empty).Volume == 2020,
             "A year-shaped volume was confused with the issue release year.");
         Check(IntakeMatching.Parse("2000 AD 001.cbz", empty).Series == "2000 AD", "Numeric series title was consumed as a year.");
+        Check(IntakeMatching.Parse("Spider-Man 2099 #1 (1992).cbz", empty) == new IntakeHints("Spider-Man 2099", "1", 1992, null, ""),
+            "An explicit release year did not protect the year-shaped series title.");
         foreach (var number in new[] { "001AU", "-1", "½", "∞", "nn", "Special", "FCBD" })
             Check(IntakeMatching.Parse($"Example #{number}.cbz", empty).Number == number, "A special issue number was lost.");
         foreach (var number in new[] { "ALPHA", "OMEGA", "INFINITY" })

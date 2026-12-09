@@ -33,7 +33,7 @@ public sealed partial class LibraryStore
 {
     private sealed record IntakePlan(ArchiveCatalog Catalog, MetadataUpdate Metadata, string SourceRoot, string Destination,
         int RootIndex, string Folder, ArchiveSecurity Security, string Identity, string Hash, long Size, long Ticks,
-        string[] Pages, string Contents, Dictionary<string, byte[]> Replacements, IntakeProcessingPreview Preview);
+        string[] Pages, string? Contents, Dictionary<string, byte[]> Replacements, IntakeProcessingPreview Preview);
     private sealed record IntakeJournal(string Id, string BookId, string Source, string Destination,
         string State, bool Committed, ArchiveCatalog Catalog, ArchiveSecurity Security,
         string SourceIdentity, string SourceHash, long SourceSize, long SourceTicks,
@@ -71,7 +71,7 @@ public sealed partial class LibraryStore
         finally { scanLock.Release(); }
     }
 
-    private IntakePlan PlanCbzReplacement(SqliteConnection db, string id, CancellationToken cancellationToken)
+    private IntakePlan PlanCbzReplacement(SqliteConnection db, string id, CancellationToken cancellationToken, bool forApply = false)
     {
         RefusePendingFileOperation(db, id);
         var catalog = ReadArchiveCatalog(db, null, id);
@@ -103,13 +103,13 @@ public sealed partial class LibraryStore
         var folder = Path.GetRelativePath(root, Path.GetDirectoryName(destination)!);
         return new(catalog, update, root, destination, Array.IndexOf(roots, root), folder == "." ? "" : folder,
             security, identity, hash, version.Size, version.Ticks,
-            archive.Pages.Select(page => page.Name).ToArray(), IntakeContents(archive, cancellationToken), replacements,
+            forApply ? archive.Pages.Select(page => page.Name).ToArray() : [], forApply ? IntakeContents(archive, cancellationToken) : null, replacements,
             new(revision, FileDisplayPath(catalog.Path), FileDisplayPath(destination), true,
                 ["Creates a same-folder CBZ with saved metadata. Replaces the source after verified publication and catalog commit. This cannot be undone."]));
     }
 
     private IntakePlan PlanIntake(SqliteConnection db, string id, IntakePrepareRequest request, MetadataProposal metadata,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool forApply = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.IssueId <= 0 || request.VolumeId <= 0 || request.RootIndex < 0 || request.RootIndex >= roots.Length
@@ -164,7 +164,7 @@ public sealed partial class LibraryStore
             || ReadSourceVersion(root, catalog.Path) != version || ArchiveHash(source, cancellationToken) != hash)
             throw new FileOperationConflictException();
         return new(catalog, update, root, destination, request.RootIndex, folder, security, identity, hash, version.Size, version.Ticks,
-            archive.Pages.Select(page => page.Name).ToArray(), IntakeContents(archive, cancellationToken), replacements,
+            forApply ? archive.Pages.Select(page => page.Name).ToArray() : [], forApply ? IntakeContents(archive, cancellationToken) : null, replacements,
             new(revision, FileDisplayPath(catalog.Path), FileDisplayPath(destination), extension == ".cbr",
                 ["Replaces the source after verified publication and catalog commit. This cannot be undone."]));
     }
@@ -178,7 +178,7 @@ public sealed partial class LibraryStore
         var desiredBook = update.BookXml is null ? null : ParseXml(update.BookXml, "ComicBook");
         var book = embedded.Book is null ? desiredBook : ReadXml(embedded.Book, "ComicBook", cancellationToken);
         MergeEmbeddedMetadata(info.Root!, book?.Root, desired.Root!, desiredBook?.Root,
-            catalog.PageEdits, catalog.PageCount, archive.Pages.Count);
+            catalog.PageEdits, catalog.PageCount, archive.Pages.Count, embedded.Info is null);
         var replacements = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         { ["ComicInfo.xml"] = Encoding.UTF8.GetBytes(SerializeMetadata(info)) };
         if (book is not null) replacements["ComicBook.xml"] = Encoding.UTF8.GetBytes(SerializeMetadata(book));
@@ -251,7 +251,7 @@ public sealed partial class LibraryStore
         try
         {
             using var db = Open();
-            var plan = PlanIntake(db, id, new(request.IssueId, request.VolumeId, request.RootIndex) { Provider = request.Provider }, metadata, cancellationToken);
+            var plan = PlanIntake(db, id, new(request.IssueId, request.VolumeId, request.RootIndex) { Provider = request.Provider }, metadata, cancellationToken, forApply: true);
             return ExecuteIntakePlan(db, id, plan, request.ExpectedRevision, cancellationToken);
         }
         finally { scanLock.Release(); }
@@ -264,7 +264,7 @@ public sealed partial class LibraryStore
         try
         {
             using var db = Open();
-            return ExecuteIntakePlan(db, id, PlanCbzReplacement(db, id, cancellationToken), request.ExpectedRevision, cancellationToken);
+            return ExecuteIntakePlan(db, id, PlanCbzReplacement(db, id, cancellationToken, forApply: true), request.ExpectedRevision, cancellationToken);
         }
         finally { scanLock.Release(); }
     }
@@ -478,12 +478,14 @@ public sealed partial class LibraryStore
         {
             if (catalog.Path != row.Destination || catalog.Hash != row.OutputHash) throw new FileOperationConflictException();
             CheckIntakeOutput(row, row.Destination);
+            FileOperationRootFor(row.Source);
             if (FileEntryExists(row.Source)) CheckIntakeSource(row);
         }
         else
         {
             if (catalog != row.Catalog) throw new FileOperationConflictException("Catalog changed; manual recovery is required.");
             CheckIntakeSource(row);
+            if (row.OutputIdentity is not null) FileOperationRootFor(row.Destination);
             if (FileEntryExists(row.Destination)) CheckIntakeOutput(row, row.Destination);
         }
         if (FileEntryExists(IntakeStage(row)) && row.OutputIdentity is not null) CheckIntakeOutput(row, IntakeStage(row));
@@ -498,22 +500,23 @@ public sealed partial class LibraryStore
             {
                 CheckIntakeSource(row);
                 File.Delete(row.Source);
-                FlushArchivePath(Path.GetDirectoryName(row.Source)!, true);
             }
         }
         else if (FileEntryExists(row.Destination))
         {
             CheckIntakeOutput(row, row.Destination);
             File.Delete(row.Destination);
-            FlushArchivePath(Path.GetDirectoryName(row.Destination)!, true);
         }
         // Unverified partial staging remains untouched, never imported; the original is still present.
         if (row.OutputIdentity is not null && FileEntryExists(IntakeStage(row)))
         {
             CheckIntakeOutput(row, IntakeStage(row));
             File.Delete(IntakeStage(row));
-            FlushArchivePath(Path.GetDirectoryName(row.Destination)!, true);
         }
+        // No output can have been published before its identity was journaled; its folder might not exist yet.
+        // Otherwise a previous unlink may be visible but not durable, even when nothing remains to delete.
+        if (row.OutputIdentity is not null)
+            FlushCleanupDirectories(row.Destination, row.Committed ? row.Source : null);
         using var transaction = db.BeginTransaction(deferred: false);
         row = row with { State = row.Committed ? "completed" : "failed" };
         SaveIntakeJournal(db, transaction, row);

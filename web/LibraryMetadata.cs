@@ -90,6 +90,28 @@ public sealed partial class LibraryStore
                 update.ExecuteNonQuery();
             }
         }
+        command.CommandText = "PRAGMA user_version";
+        if ((long)command.ExecuteScalar()! == 0)
+        {
+            // The old synthetic root had no namespace. Only rescan exact, unedited copies;
+            // the archive, not a guess about two similar XML documents, determines the replacement.
+            command.CommandText = "SELECT id,info_xml,book_xml FROM books WHERE edited=0 AND (info_xml LIKE '<ComicInfo>%' OR info_xml='<ComicInfo />') AND instr(book_xml,'xmlns')>0";
+            using (var reader = command.ExecuteReader())
+            using (var rescan = Command(db, "UPDATE books SET availability='unavailable' WHERE id=$id AND availability='available'", ("$id", "")))
+            {
+                rescan.Transaction = transaction;
+                while (reader.Read())
+                {
+                    var book = ParseXml(reader.GetString(2), "ComicBook").Root!;
+                    if (book.Name.Namespace == XNamespace.None || reader.GetString(1) !=
+                        new XElement("ComicInfo", book.Elements()).ToString(SaveOptions.DisableFormatting)) continue;
+                    rescan.Parameters["$id"].Value = reader.GetString(0);
+                    rescan.ExecuteNonQuery();
+                }
+            }
+            command.CommandText = "PRAGMA user_version=1";
+            command.ExecuteNonQuery();
+        }
         transaction.Commit();
     }
 
@@ -124,9 +146,16 @@ public sealed partial class LibraryStore
         return new(fields, custom);
     }
 
-    private static void MergeEmbeddedMetadata(XElement info, XElement? book, XElement desiredInfo, XElement? desiredBook,
-        string pageEdits, int catalogCount, int sourceCount)
+    private static void RefuseUnverifiedLegacyInfo(XElement info, XElement? book, bool legacyOnly)
     {
+        if (legacyOnly && book is not null && book.Name.Namespace != XNamespace.None && info.Name.Namespace == XNamespace.None)
+            throw new InvalidOperationException("Legacy metadata has an old unqualified ComicInfo projection. Rescan the source. If catalog edits remain, back them up and reconcile the XML before publishing.");
+    }
+
+    private static void MergeEmbeddedMetadata(XElement info, XElement? book, XElement desiredInfo, XElement? desiredBook,
+        string pageEdits, int catalogCount, int sourceCount, bool legacyOnly)
+    {
+        RefuseUnverifiedLegacyInfo(desiredInfo, book, legacyOnly);
         foreach (var field in MetadataFields)
             PatchScalar(info, field.Name, desiredInfo.Element(desiredInfo.Name.Namespace + field.Name)?.Value);
         // Only edited page attributes are authoritative; untouched source pages and extensions survive.

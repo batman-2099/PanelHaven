@@ -25,16 +25,17 @@ public sealed partial class LibraryStore
         "FrontCover", "InnerCover", "Roundup", "Story", "Advertisement", "Advertisment", "Editorial",
         "Letters", "Preview", "BackCover", "Other", "Deleted", "All", "AllWithDeleted"
     ];
-    private sealed record PageCatalog(string Id, int Count, string Xml, string? BookXml);
+    private sealed record PageCatalog(string Id, int Count, string Xml, string? BookXml, string? SourceHash);
     private sealed record PageEditIntent(int Page, int Fields);
 
     private static PageCatalog ReadPageCatalog(SqliteConnection db, SqliteTransaction? transaction, string id)
     {
-        using var command = Command(db, "SELECT page_count,info_xml,book_xml FROM books WHERE id=$id", ("$id", id));
+        using var command = Command(db, "SELECT page_count,info_xml,book_xml,content_hash FROM books WHERE id=$id", ("$id", id));
         command.Transaction = transaction;
         using var reader = command.ExecuteReader();
         if (!reader.Read()) throw new KeyNotFoundException();
-        return new(id, reader.GetInt32(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+        return new(id, reader.GetInt32(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3));
     }
 
     private static string PageRevision(PageCatalog catalog, PageMetadataRow[]? draft) =>

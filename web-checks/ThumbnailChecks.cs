@@ -103,6 +103,12 @@ public static class ThumbnailChecks
                 foreach (var gate in gates) gate.Release();
             }
             var validCache = File.ReadAllBytes(cacheFile);
+            using (var oversizedCache = File.OpenWrite(cacheFile))
+            {
+                oversizedCache.Position = 2 * 1024 * 1024;
+                oversizedCache.Write([0xff, 0xd9]); // Valid revision and JPEG markers, implausible size.
+            }
+            Check(Get(id).SequenceEqual(first), "Oversized cache record was served rather than regenerated.");
             foreach (var damaged in new[] { Array.Empty<byte>(), new byte[] { 0x80 },
                 new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff },
                 validCache[..(validCache.Length - first.Length)], validCache[..^2] })

@@ -60,6 +60,8 @@ public static class HostManagementChecks
             Reject(() => DataRelocation.Validate(store.Document, Path.Combine(root, "missing", "new"), settingsPath));
             using (StateMaintenance.Acquire(source)) Reject(() => DataRelocation.Copy(source, destination));
             Check(!Directory.Exists(destination), "Lease contention published relocation state.");
+            using (StateMaintenance.AcquireBackupGate(source)) Reject(() => DataRelocation.Copy(source, destination));
+            Check(!Directory.Exists(destination), "Backup gate contention published relocation state.");
             store.Save(store.Document with { PendingDataPath = destination });
             var queued = store.Document;
             var queuedFile = File.ReadAllText(settingsPath);

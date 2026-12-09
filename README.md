@@ -31,7 +31,7 @@ Panel Haven is a standalone comicbook library and browser reader, built with ASP
 | Match comic metadata | [Comic Vine and Metron support](#comic-vine-and-metron-support) |
 | Manage access | [Account management](docs/reference.md#account-management), [Remote access](docs/reference.md#https-and-trusted-proxies) |
 | Protect an installation | [Backup and restore](docs/reference.md#backup-restore-and-root-relocation), [Upgrade an existing installation](docs/reference.md#upgrading-an-existing-installation-to-panel-haven), [Safety](#safety-and-operating-limits) |
-| Develop and contribute | [Development](#development), [Checks](#checks), [Verification history](docs/reference.md#verification-history), [Parity inventory](docs/reference.md#full-port-parity-inventory) |
+| Develop and contribute | [Development](#development), [Checks](#checks), [Verification limits](docs/reference.md#verification-limits), [Parity inventory](docs/reference.md#full-port-parity-inventory) |
 | Get help and review licensing | [Help](#help-and-contributing), [License](#license-and-attribution) |
 
 ## Quick start
@@ -190,7 +190,7 @@ node web-checks/reader-check.mjs
 
 The retained checks exercise real temporary archives/databases: pagination boundaries and stable ordering, natural number sorting, per-user status/publisher filters, unchanged-file skipping without archive reopening, changed-file preservation, cancellation/resumption, bounded errors, thumbnail dimensions/colors/orientation/first frame, cache reuse/invalidation, unsafe images/archives, metadata preservation, account validation and persisted/validated per-user reader preferences. The dependency-free JavaScript check covers spread grouping, forward/back boundaries, landscape splitting and swipe decisions. Node.js is needed only for that check, not to run the application. These checks do not change your configured library.
 
-See the [browser-check instructions](docs/reference.md#checks) for fixture requirements and mutation warnings, and [verification history](docs/reference.md#verification-history) for past results and platform limitations.
+See the [browser-check instructions](docs/reference.md#checks) for fixture requirements and mutation warnings, and [verification limits](docs/reference.md#verification-limits) for platform coverage.
 
 ## Screenshots
 

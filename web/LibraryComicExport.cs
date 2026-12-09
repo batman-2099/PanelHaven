@@ -158,6 +158,7 @@ public sealed partial class LibraryStore
         {
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true))
             {
+                var hasComicInfo = false;
                 // Numeric filenames encode reading order; solid inputs are decoded once, never once per page.
                 archive.Visit(null, (entry, stream) =>
                 {
@@ -170,11 +171,13 @@ public sealed partial class LibraryStore
                     else
                     {
                         var info = entry.Name.Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase);
+                        hasComicInfo |= info;
                         var book = entry.Name.Equals("ComicBook.xml", StringComparison.OrdinalIgnoreCase);
                         var bytes = ComicArchive.Consume(stream, entry.Size, info || book ? MaxXmlBytes : null, cancellationToken);
                         if (bytes is not null) ReadXml(bytes, info ? "ComicInfo" : "ComicBook", cancellationToken);
                     }
                 });
+                RefuseUnverifiedLegacyInfo(metadataRoot, legacy, !hasComicInfo);
                 foreach (var (metadataName, bytes) in metadata)
                 {
                     using var infoStream = zip.CreateEntry(metadataName, CompressionLevel.NoCompression).Open();

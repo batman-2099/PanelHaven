@@ -234,6 +234,21 @@ public static class PageMetadataChecks
             Check(store.GetPageMetadata(tarId).Pages[0] == tarDraft[0] && File.ReadAllBytes(tarPath).SequenceEqual(tarBytes),
                 "Non-ZIP page editing failed catalog-only behavior.");
             Reject<ArgumentException>(() => store.PreviewArchiveWrite(tarId));
+            loaded = store.GetPageMetadata(id);
+            preview = store.PreviewPageMetadata(id, new(loaded.Revision, draft));
+            var beforeReplacement = CatalogXml();
+            var modified = File.GetLastWriteTimeUtc(path);
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+            {
+                archive.GetEntry("0.png")!.Delete();
+                using var replacement = archive.CreateEntry("3.png").Open();
+                replacement.Write(png);
+            }
+            File.SetLastWriteTimeUtc(path, modified.AddSeconds(5));
+            Check(store.ScanAsync(default).GetAwaiter().GetResult().Updated == 1 && CatalogXml() == beforeReplacement
+                && store.GetPageMetadata(id).PageCount == loaded.PageCount, "Replacement did not keep the same XML and physical count.");
+            Reject<MetadataRevisionException>(() => store.PreviewPageMetadata(id, new(loaded.Revision, draft)));
+            Reject<MetadataRevisionException>(() => store.EditPageMetadata(id, new(preview.Revision, draft)));
         }
         finally
         {

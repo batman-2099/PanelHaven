@@ -118,15 +118,9 @@ public static class ArchiveChecks
             BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(central + 24), 1);
             File.WriteAllBytes(shortZip, bytes);
             var rejected = invalid.ScanAsync(default).GetAwaiter().GetResult();
-            Check(rejected.Scanned == 13 && rejected.ErrorCount == 12 && rejected.Added == 1,
+            Check(rejected.Scanned == 13 && rejected.ErrorCount == 13 && rejected.Added == 0,
                 "Unsafe archives were accepted: " + string.Join("; ", rejected.Errors));
-            // .NET bounds ZIP deflate output to the declared size. The truncated image must never reach a reader.
-            var understated = invalid.ListBooks("reader", null).Items.Single();
-            Check(understated.Title == "understated", "Unexpected invalid archive was imported.");
-            var pageRejected = false;
-            try { invalid.GetPage(understated.Id, 0); }
-            catch (InvalidDataException) { pageRejected = true; }
-            Check(pageRejected, "An understated ZIP entry reached the reader as an invalid image.");
+            Check(!invalid.ListBooks("reader", null).Items.Any(), "An understated ZIP entry was made available to the reader.");
             Check(rejected.Errors.Count(e => e.Contains("Encrypted")) == 3 && rejected.Errors.Any(e => e.Contains("Multipart")),
                 "Encrypted/multipart scan errors were not explicit.");
             Check(rejected.Errors.All(e => !e.Contains(directory)), "Archive errors leaked source paths.");

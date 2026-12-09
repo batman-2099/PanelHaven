@@ -117,9 +117,7 @@
       <div class="library-controls">
       <details id="catalog-arrangement" class="compact-disclosure" open><summary>Browse &amp; arrange</summary>
       <div class="catalog-browse">
-        <select id="reading-list" hidden><option value="">All books</option></select>
         <input id="library-location" type="hidden" value="library">
-        <select id="book-status" hidden><option value="all">All books</option><option value="unread">Unread</option><option value="in-progress">In progress</option><option value="completed">Completed</option><option value="on-deck" data-series-view>Next issue</option><option value="recently-updated" data-series-view>Recently updated series</option><option value="newly-added" data-series-view>Newly added series</option></select>
       <div class="library-filters">
         <label>Group by<select id="group-by" title="Divide results into labeled sections"><option value="none">None</option><option value="series">Series</option><option value="publisher" selected>Publisher</option><option value="folder">Folder</option></select></label>
         <label>Stack by<select id="stack-by" title="Combine matching comicbooks into cover stacks"><option value="none">None</option><option value="series" selected>Series</option><option value="publisher">Publisher</option><option value="folder">Folder</option></select></label>
@@ -130,6 +128,8 @@
       <p id="reading-status-hint" class="muted" hidden>Series discovery uses fixed criteria and order instead of your browsing filters. <button id="return-to-browse" type="button" class="quiet" hidden>Return to previous browse view</button></p>
       <div class="catalog-tools">
       <details id="advanced-filters" class="compact-disclosure"><summary>Filters &amp; display <span id="active-filter-count">(No active filters)</span></summary><div class="library-filters">
+        <label>Reading list<select id="reading-list"><option value="">All books</option></select></label>
+        <label>Reading status<select id="book-status"><option value="all">All books</option><option value="unread">Unread</option><option value="in-progress">In progress</option><option value="completed">Completed</option><option value="on-deck" data-series-view>Next issue</option><option value="recently-updated" data-series-view>Recently updated series</option><option value="newly-added" data-series-view>Newly added series</option></select></label>
         <label>Direction<select id="sort-direction"><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
         <label>My rating<select id="book-rating"><option value="">All ratings</option><option value="0">0 (Unrated)</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select></label>
         <label>Availability<select id="book-availability"><option value="all">All availability</option><option value="available">Available</option><option value="missing">Missing</option><option value="unavailable">Unavailable</option></select></label>

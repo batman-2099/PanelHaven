@@ -325,6 +325,7 @@ public sealed partial class LibraryStore
         if (metadata.Book is not null) ReadXml(metadata.Book, "ComicBook", cancellationToken);
         var hash = ArchiveHash(source, cancellationToken);
         var conflicts = new List<string>();
+        if (hash != catalog.Hash) conflicts.Add("Source content differs from the catalog. Restore the cataloged file or update its modification time and rescan before organizing it.");
         if (archive.Pages.Count != catalog.PageCount) conflicts.Add("Comicbook page count changed; rescan before organizing it.");
         var noOp = catalog.Path.Equals(destination, PathComparison);
         if (noOp && !allowNoOp) conflicts.Add("Source and destination are the same path.");
@@ -605,6 +606,14 @@ public sealed partial class LibraryStore
             row.Hash, conflicts.Count == 0, conflicts, RecoveryMessage(row)));
     }
 
+    private static void FlushCleanupDirectories(string path, string? otherPath)
+    {
+        var directory = Path.GetDirectoryName(path)!;
+        FlushArchivePath(directory, true);
+        if (otherPath is not null && Path.GetDirectoryName(otherPath) is { } other && other != directory)
+            FlushArchivePath(other, true);
+    }
+
     private void CompleteFileRecovery(SqliteConnection db, FileRecovery plan, CancellationToken cancellationToken)
     {
         var row = plan.Journal;
@@ -615,8 +624,9 @@ public sealed partial class LibraryStore
             var original = FileEntryExists(FileHold(row)) ? FileHold(row) : FileEntryExists(row.Destination) ? row.Destination : FileStage(row);
             MoveFileNoReplace(row, original, row.Source, cancellationToken);
         }
-        // A surviving alias may itself be a link whose directory flush was interrupted.
-        FlushArchivePath(Path.GetDirectoryName(row.Committed ? row.Destination : row.Source)!, true);
+        // An earlier attempt may have linked the survivor or unlinked a cleanup entry without flushing its directory.
+        var survivor = row.Committed ? row.Destination : row.Source;
+        FlushCleanupDirectories(survivor, row.Committed ? row.Source : row.Destination);
         foreach (var path in row.Committed ? new[] { row.Source, FileHold(row), FileStage(row) } : new[] { FileHold(row), row.Destination, FileStage(row) })
         {
             if (!FileEntryExists(path)) continue;

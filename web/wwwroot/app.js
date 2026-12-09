@@ -960,7 +960,7 @@ async function loadLibrary(focusResults = false) {
       cover.before(coverFrame);
       coverFrame.append(cover, selection);
       card.append(textElement("p", book.completed ? "Completed" : book.started ? `Page ${Math.min(book.currentPage + 1, book.pageCount)} of ${book.pageCount}` : "Unread", "book-status"));
-      const details = textElement("button", "Details", "quiet book-details");
+      const details = textElement("button", "Details", "book-details");
       details.type = "button";
       details.dataset.libraryFocus = `details:${book.id}`;
       details.setAttribute("aria-label", `Details: ${title}`);

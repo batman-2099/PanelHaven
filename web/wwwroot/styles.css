@@ -40,7 +40,7 @@ h2 { font-size: var(--text-section); line-height: 1.3; }
 .site-header svg { display: block; flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #browse-nav { display: grid; gap: var(--space-section); }
 #browse-nav p { margin: 0 var(--space-medium) var(--space-small); font-size: var(--text-small); color: var(--muted); }
-#browse-nav button:is([data-area], [data-view], [data-list]) { display: flex; align-items: center; gap: var(--space-medium); width: 100%; min-height: 40px; border: 0; padding: var(--space-small) var(--space-medium); text-align: start; background: transparent; }
+#browse-nav button:is([data-area], [data-view], [data-list]) { display: flex; align-items: center; gap: var(--space-medium); width: 100%; border: 0; padding: var(--space-small) var(--space-medium); text-align: start; background: transparent; }
 #browse-nav button:is([data-area], [data-view], [data-list]):hover { background: var(--surface-control); }
 #browse-nav button[aria-current="page"] { background: color-mix(in srgb, var(--primary) 30%, var(--surface-inset)); color: var(--accent); font-weight: 700; }
 #nav-list-section { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
@@ -129,6 +129,7 @@ body:not(:has(#library-view:not([hidden]))) .reading-list-management { display: 
 .library-pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-medium); margin: 0 0 var(--space-medium); }
 .catalog-pagination { flex: 1 1 auto; justify-content: space-between; margin: 0; }
 .catalog-pagination > .library-pagination { margin: 0 0 0 auto; }
+.catalog-pagination:has(> [hidden] + [hidden]) { display: none; }
 .library-pagination-bottom { margin-top: var(--space-wide); }
 #library-page { scroll-margin-block: var(--space); }
 #group-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-medium); min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
@@ -443,6 +444,9 @@ body:has(#reader-view:not([hidden])) > main { flex: 1; min-height: 0; width: 100
   #browse-nav { gap: var(--space-small); padding: var(--space-small); }
   #browse-nav button { gap: var(--space-small); padding-inline: var(--space-small); }
   .section-heading { display: block; }
+  .search-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .catalog-search-field { grid-column: span 2; }
+  .search-bar .quiet { justify-self: start; }
   .actions { margin-top: var(--space); flex-wrap: wrap; }
   .selection-toolbar button, .search-bar button, .library-pagination button { padding-inline: var(--space-medium); font-size: .9rem; }
   .selection-primary { width: 100%; }

@@ -734,7 +734,6 @@ function setCatalogLocation(value) {
     clearSelection();
   }
   const intake = value === "unsorted";
-  $("process-unsorted").hidden = !intake || session?.role !== "admin";
   const label = intake ? "Unsorted" : value === "archived" ? "Archived" : "Library";
   $("library-location").value = value;
   $("library-title").textContent = intake ? "Unsorted intake" : value === "archived" ? "Archived comicbooks" : "Your library";
@@ -749,6 +748,7 @@ function finishLibraryLoading() {
   $("books").inert = false;
   $("books").removeAttribute("aria-busy");
   $("refresh-library").disabled = false;
+  $("process-unsorted").disabled = false;
 }
 for (const eventName of ["focusin", "click"]) $("library-view").addEventListener(eventName, (event) => {
   const target = event.target.closest("[data-library-focus]");
@@ -767,7 +767,7 @@ function restoreLibraryFocus(key, generation) {
     closedSections.delete(section.dataset.sectionKey);
     rememberCatalogView();
   }
-  (target && !target.closest("[hidden]") ? target : $("library-page")).focus();
+  (target && !target.closest("[hidden]") ? target : $("library-title")).focus();
 }
 
 
@@ -851,11 +851,12 @@ async function loadLibrary(focusResults = false) {
   $("books").setAttribute("aria-label", grouping ? "Book stacks" : "Books");
   libraryItems = [];
   updateSelection();
+  $("catalog-result-count").textContent = "";
   $("library-status").textContent = `Loading ${catalogLocation === "unsorted" ? "Unsorted intake" : catalogLocation === "archived" ? "Archived comicbooks" : "your library"}…`;
   $("books").setAttribute("aria-busy", "true");
   if (focusResults && $("books").contains(document.activeElement)) $("library-status").focus({ preventScroll: true });
   $("books").inert = true;
-  for (const id of ["previous-books", "next-books", "previous-books-bottom", "next-books-bottom", "refresh-library"]) $(id).disabled = true;
+  for (const id of ["previous-books", "next-books", "previous-books-bottom", "next-books-bottom", "refresh-library", "process-unsorted"]) $(id).disabled = true;
   const query = new URLSearchParams({
     location: catalogLocation, q: libraryQuery, page: libraryPage, pageSize: $("page-size").value,
     sort: $("book-sort").value, direction: $("sort-direction").value,
@@ -882,6 +883,7 @@ async function loadLibrary(focusResults = false) {
     libraryItems = grouping ? [] : result.items;
     for (const suffix of ["", "-bottom"]) {
       $("library-page" + suffix).textContent = `Page ${libraryPage} of ${libraryPages}`;
+      $("library-page" + suffix).parentElement.hidden = libraryPages === 1;
       $("previous-books" + suffix).disabled = libraryPage <= 1;
       $("next-books" + suffix).disabled = libraryPage >= libraryPages;
     }
@@ -1034,20 +1036,22 @@ async function loadLibrary(focusResults = false) {
       : catalogLocation === "unsorted" ? "Unsorted intake is empty. An administrator can configure an Unsorted path in Server settings, restart, and scan incoming comicbooks. Nothing is moved automatically."
       : catalogLocation === "archived" ? "No Archived comicbooks. An administrator can configure an Archived path in Server settings, restart, and scan, or explicitly move comicbooks there. Regular library browsing keeps them hidden."
       : "Your library is empty. An administrator can scan the configured library folders to add comicbooks. Check Unsorted for comicbooks awaiting organization.";
+    if (result.total && libraryPages === 1)
+      $("catalog-result-count").textContent = `${result.total} ${grouping ? "stack" : "book"}${result.total === 1 ? "" : "s"} found.`;
     rememberCatalogView();
   } catch (error) {
     if (generation !== searchGeneration || hash !== location.hash) return;
     $("books").replaceChildren();
     libraryItems = [];
     updateSelection();
-    for (const suffix of ["", "-bottom"]) $("library-page" + suffix).textContent = "Pages unavailable";
+    for (const suffix of ["", "-bottom"]) $("library-page" + suffix).parentElement.hidden = true;
     $("library-status").textContent = "Could not load this area. Use Refresh to retry.";
     showError(error);
   } finally {
     if (generation === searchGeneration && hash === location.hash) {
       finishLibraryLoading();
       if (focusResults && !$("library-view").hidden) {
-        const target = $("library-status").textContent ? $("library-status") : $("library-page");
+        const target = $("library-status").textContent ? $("library-status") : $(libraryPages > 1 ? "library-page" : "library-title");
         target.focus({ preventScroll: true });
         target.scrollIntoView({ block: "start" });
       }
@@ -1547,6 +1551,7 @@ function pageSelectionFull() {
 
 function updateSelection() {
   const count = selectedBooks.size;
+  $("process-unsorted").hidden = catalogLocation !== "unsorted" || session?.role !== "admin" || (!count && !$("books").childElementCount);
   document.querySelector(".selection-toolbar").hidden = !count;
   document.querySelector(".selection-toolbar").inert = deletionBusy;
   $("selection-count").textContent = `${count} of 100 selected`;
@@ -1590,7 +1595,7 @@ function clearSelection(announce = false) {
   updateSelection();
   if (announce) {
     $("management-status").textContent = "All selections cleared.";
-    $("library-page").focus();
+    $("management-status").focus();
   }
 }
 function folderPath(folder) {
@@ -2064,7 +2069,7 @@ $("delete-selected").addEventListener("click", async () => {
       deletionBusy = false;
       deletion = null;
       updateSelection();
-      (status.textContent ? status : $("library-page")).focus({ preventScroll: true });
+      (status.textContent ? status : $("library-title")).focus({ preventScroll: true });
       loadLists();
       loadPublishers();
       loadLibrary();
@@ -2395,7 +2400,8 @@ function filterMetadataFields() {
     const visible = [...group.querySelectorAll(".metadata-change")].some((row) => !row.hidden);
     group.hidden = group.classList.contains("metadata-field-group") && !visible;
   }
-  $("metadata-change-summary").textContent = selected.length ? `${selected.length} checked: ${selected.join(", ")}` : "No fields checked. Unchecked values remain unchanged.";
+  $("save-metadata").disabled = $("metadata-controls").disabled || !selected.length;
+  $("metadata-change-summary").textContent = selected.length ? `${selected.length} checked: ${selected.join(", ")}` : "No fields checked.";
 }
 
 function renderMetadataPreview(books, target) {
@@ -2832,7 +2838,7 @@ async function intakeRequest(message, work, saving = false, checkProcessing = fa
           if (intakeCurrent(state, next)) $("intake-queue").focus({ preventScroll: true });
         } else {
           $("intake-dialog").close();
-          $("library-page").focus({ preventScroll: true });
+          $("library-title").focus({ preventScroll: true });
         }
       } else if (state.preview) $("intake-preview").focus();
       else if (focusStatus) $("intake-status").focus({ preventScroll: true });
@@ -3265,8 +3271,7 @@ async function loadMetadataEditor(ids, bulk = false) {
     }
     for (const [name, value] of Object.entries(metadata.custom)) addCustomValue(name, value);
     $("metadata-controls").disabled = false;
-    $("save-metadata").disabled = false;
-    $("metadata-status").textContent = bulk ? "Unchecked fields and custom keys remain unchanged. Preview your checked changes before applying them." : "Check each field or custom value you want to change.";
+    $("metadata-status").textContent = "";
     filterMetadataFields();
   } catch (error) { if (generation === metadataGeneration) $("metadata-status").textContent = `Could not load metadata: ${error.message}. Go back and try again.`; }
 }
@@ -4667,7 +4672,6 @@ $("metadata-form").addEventListener("submit", async (event) => {
       checkbox.dispatchEvent(new Event("change"));
     }
     metadataDirty = false;
-    filterMetadataFields();
     invalidateMetadataPreview();
     $("metadata-status").textContent = "Metadata saved in the library database. Source comicbooks unchanged.";
     if ($("details-dialog").open && detailBook && ids.includes(detailBook.id)) {
@@ -4689,7 +4693,8 @@ $("metadata-form").addEventListener("submit", async (event) => {
   } finally {
     if (epoch === authEpoch && generation === metadataGeneration) {
       metadataBusy = false;
-      $("metadata-controls").disabled = $("save-metadata").disabled = false;
+      $("metadata-controls").disabled = false;
+      filterMetadataFields();
       $("apply-metadata").disabled = !metadataPreview?.hasChanges;
       if (!$("metadata-view").hidden)
         (focus.isConnected && !focus.matches(":disabled") && focus.checkVisibility() ? focus : $("metadata-status")).focus();

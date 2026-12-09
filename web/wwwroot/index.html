@@ -139,7 +139,7 @@
       <button id="process-unsorted" type="button" class="primary" hidden>Process Unsorted…</button>
       <nav class="library-pagination catalog-pagination" aria-label="Library pages">
         <div id="group-navigation" hidden><button id="back-to-groups" type="button" class="quiet">Back to stacks</button><span id="group-label"></span><button id="add-series-to-list" type="button" aria-haspopup="dialog" hidden>Add series to list…</button></div>
-        <div class="library-pagination"><button id="previous-books" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page" role="status" tabindex="-1">Page 1 of 1</span><button id="next-books" type="button" aria-label="Next library page" disabled>Next</button></div>
+        <div class="library-pagination" hidden><button id="previous-books" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page" role="status" tabindex="-1">Page 1 of 1</span><button id="next-books" type="button" aria-label="Next library page" disabled>Next</button></div>
       </nav>
       </div>
       <div class="selection-toolbar" role="group" aria-label="Selected books" hidden>
@@ -165,9 +165,10 @@
       </div>
       <p id="management-status" role="status" tabindex="-1"></p>
       <p id="library-status" class="muted" role="status" tabindex="-1"></p>
+      <span id="catalog-result-count" class="sr-only" role="status"></span>
       </div>
       <div id="books" class="book-grid" aria-label="Books"></div>
-      <nav class="library-pagination library-pagination-bottom" aria-label="Library pages, bottom"><button id="previous-books-bottom" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page-bottom">Page 1 of 1</span><button id="next-books-bottom" type="button" aria-label="Next library page" disabled>Next</button></nav>
+      <nav class="library-pagination library-pagination-bottom" aria-label="Library pages, bottom" hidden><button id="previous-books-bottom" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page-bottom">Page 1 of 1</span><button id="next-books-bottom" type="button" aria-label="Next library page" disabled>Next</button></nav>
     </section>
     <section id="reader-view" aria-labelledby="reader-title" hidden>
       <h1 id="reader-title" class="sr-only"></h1>
@@ -298,11 +299,11 @@
   </section>
   <section id="metadata-view" aria-labelledby="metadata-title" hidden>
     <div class="section-heading"><h1 id="metadata-title" tabindex="-1">Edit metadata</h1><button id="metadata-back" type="button" class="quiet">Back</button></div>
-    <p class="muted">Only checked fields and custom values are saved to the library database, never automatically to source comicbooks.</p>
+    <p class="muted">Check the fields or custom values to save in the library database. Source comicbooks stay unchanged.</p>
     <div class="metadata-tools"><label for="metadata-field-search">Find a field<input id="metadata-field-search" type="search" placeholder="Title, writer, publisher…"></label><label class="checkbox"><input id="metadata-changed-only" type="checkbox">Checked fields only</label><p id="metadata-change-summary" role="status"></p></div>
     <form id="metadata-form" class="form-stack">
       <div class="actions list-actions">
-        <button id="save-metadata" type="submit" class="success">Save checked changes</button>
+        <button id="save-metadata" type="submit" class="success" disabled>Save checked changes</button>
         <button id="apply-metadata" type="submit" class="success" hidden disabled>Apply reviewed changes</button>
       </div>
     <p id="metadata-status" role="status" tabindex="-1"></p>
@@ -454,9 +455,10 @@
           <p id="intake-series-help" class="muted"></p>
           <div class="intake-short-fields">
             <label>Issue number<input id="intake-number" maxlength="40"></label>
-            <label>Year<input id="intake-year" type="number" min="1" max="9999" step="1"></label>
-            <label>Volume<input id="intake-volume" type="number" min="1" max="9999" step="1"></label>
+            <label>Issue year<input id="intake-year" type="number" min="1" max="9999" step="1" aria-describedby="intake-date-help"></label>
+            <label>Volume<input id="intake-volume" type="number" min="1" max="9999" step="1" aria-describedby="intake-date-help"></label>
           </div>
+          <p id="intake-date-help" class="muted">Issue year is the release year, or the cover year if unavailable. For Volume, enter the run’s start year or its volume number.</p>
           <label>Publisher<input id="intake-publisher" maxlength="200"></label>
           <label>Auto-accept score (0–100)<input id="intake-auto-score" type="number" min="0" max="100" step="1" placeholder="Off" aria-describedby="intake-auto-help"></label>
           <p id="intake-auto-help" class="muted"></p>

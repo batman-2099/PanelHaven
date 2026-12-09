@@ -25,6 +25,7 @@
     assert(!$("bulk-metadata").disabled, "At least one available book is required.");
     $("bulk-metadata").click();
     await waitFor(() => !$("metadata-view").hidden && !$("metadata-controls").disabled);
+    assert($("save-metadata").disabled, "An empty metadata draft must not offer Save or Preview.");
     assert(location.hash.startsWith("#metadata/") && $("library-view").hidden && !document.querySelector("dialog[open]"),
       "Metadata editing did not open as a separate page.");
     const schema = await fetch("/api/metadata-fields").then(response => response.json());
@@ -93,6 +94,7 @@
     const draftTitle = $("metadata-fields").querySelector('[data-field="Title"]');
     draftTitle.querySelector(".apply-change").checked = true;
     change(draftTitle.querySelector(".apply-change"));
+    assert(!$("save-metadata").disabled, "A checked field must enable Save or Preview.");
     const titleValue = draftTitle.querySelector(".metadata-value");
     titleValue.value = "Check-only retained title";
     change(titleValue);
@@ -147,7 +149,7 @@
       if (result === "saved") {
         assert(status.textContent.includes("Metadata saved") && !draftTitle.querySelector(".apply-change").checked,
           "Successful metadata save did not clear the applied draft.");
-        assert(document.activeElement === (bulk ? status : submit), "Metadata completion lost focus to a disabled control.");
+        assert($("save-metadata").disabled && document.activeElement === status, "Completion must disable the empty draft and focus the save result.");
       } else {
         assert(document.activeElement === status && titleValue.value === "Check-only retained title" && draftTitle.querySelector(".apply-change").checked,
           "Metadata failure must focus its summary and preserve the draft.");

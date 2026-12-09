@@ -198,9 +198,9 @@ Captured from a running Panel Haven instance with original demonstration artwork
 
 ### Library
 
-Browse series stacks with search, reading lists, filters, and per-user completion indicators.
+Use the library navigation to switch areas or reading views, then browse publisher shelves, open a series stack, or search for a comic.
 
-![Panel Haven library showing eight demonstration series stacks, browse controls, and reading-progress bars](docs/screenshots/library.webp)
+![Panel Haven’s library navigation, catalog toolbar, and publisher shelves with illustrated comic covers](docs/screenshots/library.webp)
 
 ### Reader
 

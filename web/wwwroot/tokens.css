@@ -1,16 +1,17 @@
-/* Hallmark · Panel Haven brand tokens · app scope · v2.0.0 */
+/* Panel Haven application palette and layout tokens. */
 :root {
   color-scheme: dark;
   --font-body: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --canvas: #111823;
-  --ink: #eef3fb;
-  --muted: #afbed2;
-  --line: #71839e;
-  --divider: #35445a;
-  --accent: #92baff;
-  --primary: #245bcc;
-  --primary-hover: #1e50b9;
-  --primary-active: #194398;
+  --canvas: #0e121a;
+  --canvas-top: #192438;
+  --ink: #edf1f8;
+  --muted: #a8b5c9;
+  --line: #60728c;
+  --divider: #303b50;
+  --accent: #8db7ff;
+  --primary: #295ec1;
+  --primary-hover: #2154b2;
+  --primary-active: #194594;
   --action-ink: #ffffff;
   --success: #167547;
   --success-hover: #105f39;
@@ -24,17 +25,18 @@
   --danger-active: #891c2e;
   --danger-ink: #ffb4bf;
   --danger-surface: #3a1b27;
-  --surface: #1c2839;
-  --surface-inset: #131d2b;
-  --surface-control: #26364d;
-  --cover-edge: #506581;
-  --cover-back: #2b3b54;
+  --surface: #181f2c;
+  --surface-inset: #121720;
+  --surface-control: #202a3a;
+  --cover-edge: #475570;
+  --cover-back: #2e394e;
   --reader-canvas: #090e16;
   --backdrop: #060b13e6;
   --shadow-raised: 0 2px 5px #0005;
   --shadow-overlay: 0 8px 24px #0006;
   --shadow-pressed: inset 0 2px 4px #0005;
   --radius: 6px;
+  --panel-radius: 12px;
   --text-small: .875rem;
   --text-section: 1.2rem;
   --text-heading: 1.728rem;
@@ -46,5 +48,5 @@
   --space-section: 1.5rem;
   --space-wide: 2rem;
   --space-page: 2.5rem;
-  --gutter: clamp(1rem, 3vw, 2rem);
+  --gutter: clamp(.875rem, 2vw, 1.75rem);
 }

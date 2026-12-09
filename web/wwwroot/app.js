@@ -248,6 +248,7 @@ let advancedFilter = null;
 let listEditorMode = "list";
 let ruleManualLists = [];
 const catalogControls = ["reading-list", "group-by", "stack-by", "book-sort", "sort-direction", "book-status", "book-rating", "publisher", "page-size", "book-availability"];
+const catalogDefaults = Object.fromEntries(catalogControls.filter(id => id !== "page-size").map(id => [id, $(id).value]));
 let maintenancePage = 1;
 let maintenancePages = 1;
 let maintenanceGeneration = 0;
@@ -355,17 +356,52 @@ function showView(name) {
     finishLibraryLoading();
   }
   $("account-menu").open = false;
+  browseMenu.hidden = !session || session.mustChangePassword || !["library", "settings", "metadata"].includes(name);
+  if (narrowCatalog.matches) browseMenu.open = false;
   $("account-menu").hidden = !session || session.mustChangePassword || name === "password";
   $("admin-actions").hidden = session?.role !== "admin" || !!session?.mustChangePassword;
   if (name !== "settings" && !$("settings-view").hidden) resetServerSettings();
   if (name !== "metadata" && !$("metadata-view").hidden) resetMetadataEditor();
   for (const view of ["login", "library", "reader", "password", "settings", "metadata"]) $(view + "-view").hidden = view !== name;
+  updateBrowseNavigation();
   document.title = `${{ login: "Sign in", password: "Change password", library: $("library-title").textContent, settings: "Server settings", metadata: $("metadata-title").textContent, reader: currentBook ? bookTitle(currentBook) : "Loading book" }[name]} — Panel Haven`;
   $("startup").hidden = true;
   renderScan();
 }
 
 const narrowCatalog = matchMedia("(max-width: 900px)");
+const browseMenu = $("browse-menu");
+const browseNav = $("browse-nav");
+
+function updateBrowseNavigation() {
+  const reading = catalogLocation === "library" && browseNav.querySelector(`[data-view="${$("book-status").value}"]`);
+  const listId = $("reading-list").value;
+  const list = listId && browseNav.querySelector(`[data-list="${CSS.escape(listId)}"]`);
+  const current = !$("library-view").hidden && (list || reading || browseNav.querySelector(`[data-area="${catalogLocation}"]`));
+  const previous = browseNav.querySelector("[aria-current]");
+  if (previous === current) return;
+  previous?.removeAttribute("aria-current");
+  if (current) current.setAttribute("aria-current", "page");
+}
+
+function resizeBrowseMenu() {
+  const summary = browseMenu.querySelector("summary");
+  const focused = document.activeElement;
+  browseMenu.open = !narrowCatalog.matches;
+  if (narrowCatalog.matches && browseNav.contains(focused)) summary.focus();
+  if (!narrowCatalog.matches && focused === summary) (browseNav.querySelector("[aria-current]") || browseNav.querySelector("button")).focus();
+}
+narrowCatalog.addEventListener("change", resizeBrowseMenu);
+resizeBrowseMenu();
+
+browseNav.addEventListener("click", event => {
+  const destination = event.target.closest("button:is([data-area], [data-view], [data-list])");
+  if (destination && !browseMenu.hidden) scheduleRoute(destination);
+});
+browseMenu.addEventListener("focusout", event => {
+  if (narrowCatalog.matches && event.relatedTarget && !browseMenu.contains(event.relatedTarget)) browseMenu.open = false;
+});
+
 function updateCatalogArrangement() {
   const arrangement = $("catalog-arrangement");
   const summary = arrangement.querySelector("summary");
@@ -373,7 +409,7 @@ function updateCatalogArrangement() {
   summary.hidden = false;
   if (narrowCatalog.matches && arrangement.contains(focused)) summary.focus();
   arrangement.open = !narrowCatalog.matches;
-  if (!narrowCatalog.matches && focused === summary) $("book-status").focus();
+  if (!narrowCatalog.matches && focused === summary) ($("group-by").disabled ? $("library-title") : $("group-by")).focus();
   summary.hidden = !narrowCatalog.matches;
 }
 narrowCatalog.addEventListener("change", updateCatalogArrangement);
@@ -384,15 +420,16 @@ $("account-menu").addEventListener("click", (event) => {
   $("account-menu").open = false;
   $("account-menu").querySelector("summary").focus();
 }, true);
-$("account-menu").addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !$("account-menu").open) return;
+for (const menu of [$("account-menu"), browseMenu]) menu.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !menu.open || (menu === browseMenu && !narrowCatalog.matches)) return;
   event.preventDefault();
   event.stopPropagation();
-  $("account-menu").open = false;
-  $("account-menu").querySelector("summary").focus();
+  menu.open = false;
+  menu.querySelector("summary").focus();
 });
 document.addEventListener("click", (event) => {
   if (!$("account-menu").contains(event.target)) $("account-menu").open = false;
+  if (narrowCatalog.matches && !browseMenu.contains(event.target)) browseMenu.open = false;
 });
 
 const readerDisplay = document.querySelector(".reader-display");
@@ -550,6 +587,7 @@ function showLogin() {
   listDialogGeneration++;
   metadataBookIds = [];
   $("reading-list").replaceChildren(new Option("All books", ""));
+  renderListNavigation();
   $("add-to-list").replaceChildren(new Option("Choose a list", ""));
   $("management-status").textContent = "";
   updateSelection();
@@ -776,6 +814,7 @@ function seriesView() {
 }
 
 function updateReadingStatusControls() {
+  updateBrowseNavigation();
   const series = Boolean(seriesView());
   const seriesRoot = series && groupKey === null;
   for (const option of $("book-status").querySelectorAll("[data-series-view]")) option.disabled = catalogLocation !== "library";
@@ -948,7 +987,8 @@ async function loadLibrary(focusResults = false) {
       details.open = !closedSections.has(section.key);
       const summary = document.createElement("summary");
       summary.dataset.libraryFocus = `section:${JSON.stringify(section.key)}`;
-      summary.append(textElement("h2", section.label));
+      summary.append(textElement("h2", section.label), textElement("span",
+        `${section.count} ${grouping ? "stack" : "book"}${section.count === 1 ? "" : "s"}${libraryPages > 1 ? " on this page" : ""}`, "section-size"));
       const grid = textElement("div", "", "book-grid");
       grid.append(...cards.slice(section.start, section.start + section.count));
       details.append(summary, grid);
@@ -1570,6 +1610,23 @@ function folderOptions(excludedId = "") {
     .map((folder) => new Option(folder.path, folder.id));
 }
 
+function renderListNavigation() {
+  const nav = $("nav-lists");
+  const focusedId = document.activeElement?.dataset.list;
+  nav.replaceChildren();
+  for (const group of $("reading-list").querySelectorAll("optgroup")) {
+    if (group.dataset.folder) nav.append(textElement("p", group.label, "nav-folder"));
+    for (const option of group.children) {
+      const button = textElement("button", option.text);
+      button.type = "button";
+      button.dataset.list = option.value;
+      nav.append(button);
+    }
+  }
+  updateBrowseNavigation();
+  if (focusedId) (nav.querySelector(`[data-list="${CSS.escape(focusedId)}"]`) || browseNav.querySelector("[data-area='library']")).focus({ preventScroll: true });
+}
+
 async function loadLists() {
   const generation = ++listsGeneration;
   try {
@@ -1588,11 +1645,13 @@ async function loadLists() {
         if (!members.length) continue;
         const group = document.createElement("optgroup");
         group.label = folder.id ? folderPath(folder) : folder.name;
+        if (id === "reading-list" && folder.id) group.dataset.folder = folder.id;
         group.append(...members.map((list) => new Option(`${list.name}${list.kind === "smart" ? " (smart)" : ""}`, list.id)));
         select.append(group);
       }
     }
     $("reading-list").value = lists.some((list) => list.id === selected) ? selected : "";
+    renderListNavigation();
     $("add-to-list").value = lists.some((list) => list.id === target && list.kind === "manual") ? target : "";
     $("series-list-target").value = lists.some((list) => list.id === seriesTarget && list.kind === "smart") ? seriesTarget : "";
     if (selected !== $("reading-list").value) changeLibrary();
@@ -4510,11 +4569,12 @@ $("select-page").addEventListener("click", () => {
 });
 $("clear-selection").addEventListener("click", () => clearSelection(true));
 $("add-to-list").addEventListener("change", updateSelection);
-$("reading-list").addEventListener("change", () => {
+function changeReadingList() {
   if (seriesView()) $("book-status").value = "all";
   if (activeList()?.kind === "manual") $("book-sort").value = "list";
   changeLibrary();
-});
+}
+$("reading-list").addEventListener("change", changeReadingList);
 $("add-list-books").addEventListener("click", () => changeListMembership(false));
 $("remove-list-books").addEventListener("click", () => changeListMembership(true));
 $("bulk-metadata").addEventListener("click", () => openMetadata([...selectedBooks], true));
@@ -5440,7 +5500,7 @@ async function leaveReader() {
   }
 }
 
-async function route(hash, generation) {
+async function route(hash, generation, destination) {
   if (!session || session.mustChangePassword) return;
   const epoch = authEpoch;
   const returned = history.state?.returnCatalog;
@@ -5484,6 +5544,27 @@ async function route(hash, generation) {
       history.replaceState(null, "", "#library");
     }
     if (!id) {
+      if (destination) {
+        const area = destination.dataset.area || "library";
+        const refreshPublishers = area !== catalogLocation || $("library-view").hidden;
+        for (const [id, value] of Object.entries(catalogDefaults)) $(id).value = value;
+        setCatalogLocation(area);
+        if (area === "unsorted") $("stack-by").value = "none";
+        $("book-status").value = destination.dataset.view || "all";
+        $("search").value = "";
+        advancedFilter = libraryReturnFocus = null;
+        if (seriesView()) discoveryReturn = catalogReturn?.discoveryReturn || catalogReturn;
+        showView("library");
+        if (refreshPublishers) loadPublishers();
+        if (destination.dataset.list) {
+          $("reading-list").value = destination.dataset.list;
+          $("group-by").value = $("stack-by").value = "none";
+          changeReadingList();
+        } else changeReadingView(true);
+        $("library-title").focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+        return;
+      }
       setCatalogLocation(catalog?.location ?? (hash === "#unsorted" ? "unsorted" : $("library-location").value === "archived" ? "archived" : "library"));
       if (catalog) {
         await Promise.all([loadLists(), loadPublishers()]);
@@ -5565,7 +5646,8 @@ async function route(hash, generation) {
   }
 }
 
-function scheduleRoute() {
+function scheduleRoute(destination = null) {
+  const hash = destination ? (destination.dataset.area === "unsorted" ? "#unsorted" : "#library") : location.hash || "#library";
   if (passwordBusy) {
     history.replaceState(null, "", "#library");
     return;
@@ -5579,12 +5661,12 @@ function scheduleRoute() {
     return;
   }
   if (kavitaImport) resetKavitaImport();
-  if (metadataPage && location.hash !== metadataPage.hash) {
+  if (metadataPage && hash !== metadataPage.hash) {
     if (!leaveMetadata()) {
-      history.replaceState({ returnCatalog: catalogReturn, metadataOrigin: metadataPage.origin }, "", metadataPage.hash);
+      if (!destination) history.replaceState({ returnCatalog: catalogReturn, metadataOrigin: metadataPage.origin }, "", metadataPage.hash);
       return;
     }
-    if (location.hash === metadataPage?.origin.hash) metadataReturn = metadataPage;
+    if (!destination && hash === metadataPage?.origin.hash) metadataReturn = metadataPage;
     resetMetadataEditor();
   }
   if (deletionBusy) {
@@ -5602,16 +5684,20 @@ function scheduleRoute() {
     for (const dialog of dialogs) dialog.close();
     resetIntake();
   }
-  if (location.hash !== "#settings" && !leaveServerSettings()) {
-    history.replaceState(null, "", "#settings");
+  if (hash !== "#settings" && !leaveServerSettings()) {
+    if (!destination) history.replaceState(null, "", "#settings");
     return;
   }
+  if (destination) {
+    rememberCatalogView();
+    history.pushState(null, "", hash);
+  } else if (!location.hash) history.replaceState(null, "", hash);
   const generation = ++routeGeneration;
   const epoch = authEpoch;
   searchGeneration++;
   finishLibraryLoading();
-  publisherGeneration++;
-  route(location.hash, generation).catch((error) => {
+  if (!destination) publisherGeneration++;
+  route(hash, generation, destination).catch((error) => {
     if (epoch === authEpoch && generation === routeGeneration) showError(error);
   });
 }
@@ -5697,9 +5783,9 @@ $("library-location").addEventListener("change", () => {
   changeLibrary();
 });
 for (const id of ["book-sort", "sort-direction", "book-rating", "publisher", "page-size", "book-availability"]) $(id).addEventListener("change", () => changeLibrary(false));
-$("book-status").addEventListener("change", () => {
-  if (seriesView() && $("reading-status-hint").hidden) discoveryReturn = catalogReturn;
-  const resetGroup = Boolean(seriesView()) || !$("reading-status-hint").hidden || $("book-status").value === "in-progress";
+function changeReadingView(resetGroup = false) {
+  if (!resetGroup && seriesView() && $("reading-status-hint").hidden) discoveryReturn = catalogReturn;
+  resetGroup ||= Boolean(seriesView()) || !$("reading-status-hint").hidden || $("book-status").value === "in-progress";
   if (seriesView()) {
     advancedFilter = null;
     $("search").value = libraryQuery = "";
@@ -5711,7 +5797,8 @@ $("book-status").addEventListener("change", () => {
     $("sort-direction").value = "asc";
   } else if ($("book-status").value === "in-progress") $("stack-by").value = "none";
   changeLibrary(resetGroup);
-});
+}
+$("book-status").addEventListener("change", () => changeReadingView());
 for (const id of ["group-by", "stack-by"]) $(id).addEventListener("change", () => changeLibrary());
 $("return-to-browse").addEventListener("click", () => {
   if (!discoveryReturn || discoveryReturn.username !== session?.username) return;

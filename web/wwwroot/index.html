@@ -103,17 +103,7 @@
       </form>
     </section>
     <section id="library-view" aria-labelledby="library-title" hidden>
-      <div class="catalog-heading">
-        <h1 id="library-title" tabindex="-1">Your library</h1>
-        <form id="search-form" class="search-bar" role="search">
-          <label class="catalog-search-field">
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-            <span class="sr-only">Search comicbooks in this area</span>
-            <input id="search" name="q" type="search" placeholder="Search comicbooks">
-          </label>
-          <button type="submit">Search</button><button id="clear-search" type="button" class="quiet">Clear</button><button id="refresh-library" type="button" class="quiet">Refresh</button>
-        </form>
-      </div>
+      <h1 id="library-title" class="sr-only" tabindex="-1">Your library</h1>
       <div class="library-controls">
       <details id="catalog-arrangement" class="compact-disclosure" open><summary>Browse &amp; arrange</summary>
       <div class="catalog-browse">
@@ -127,6 +117,14 @@
       </details>
       <p id="reading-status-hint" class="muted" hidden>Series discovery uses fixed criteria and order instead of your browsing filters. <button id="return-to-browse" type="button" class="quiet" hidden>Return to previous browse view</button></p>
       <div class="catalog-tools">
+        <form id="search-form" class="search-bar" role="search">
+          <label class="catalog-search-field">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+            <span class="sr-only">Search comicbooks in this area</span>
+            <input id="search" name="q" type="search" placeholder="Search comicbooks">
+          </label>
+          <button type="submit">Search</button><button id="clear-search" type="button" class="quiet">Clear</button><button id="refresh-library" type="button" class="quiet">Refresh</button>
+        </form>
       <details id="advanced-filters" class="compact-disclosure"><summary>Filters &amp; display <span id="active-filter-count">(No active filters)</span></summary><div class="library-filters">
         <label>Reading list<select id="reading-list"><option value="">All books</option></select></label>
         <label>Reading status<select id="book-status"><option value="all">All books</option><option value="unread">Unread</option><option value="in-progress">In progress</option><option value="completed">Completed</option><option value="on-deck" data-series-view>Next issue</option><option value="recently-updated" data-series-view>Recently updated series</option><option value="newly-added" data-series-view>Newly added series</option></select></label>

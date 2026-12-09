@@ -737,6 +737,7 @@ function setCatalogLocation(value) {
   const label = intake ? "Unsorted" : value === "archived" ? "Archived" : "Library";
   $("library-location").value = value;
   $("library-title").textContent = intake ? "Unsorted intake" : value === "archived" ? "Archived comicbooks" : "Your library";
+  $("library-title").classList.toggle("sr-only", value === "library");
   $("catalog-home").href = $("settings-catalog-back").href = intake ? "#unsorted" : "#library";
   $("catalog-home").setAttribute("aria-label", `Panel Haven ${label}`);
   $("settings-catalog-back").textContent = `Back to ${label}`;

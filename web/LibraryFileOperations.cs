@@ -47,11 +47,12 @@ public sealed partial class LibraryStore
     [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
     private static extern int FileOpenDirectoryAt(int directory, string path, int flags);
     [DllImport("libc", EntryPoint = "mkdirat", SetLastError = true)]
-    internal static extern int FileMakeDirectoryAt(int directory, string path, uint mode);
+    private static extern int FileMakeDirectoryAt(int directory, string path, uint mode);
 
-    // A link fallback leaves the source name in place until the caller verifies publication.
-    internal static bool RenameOrLinkNoReplace(string source, string destination)
+    private void MoveFileNoReplace(FileJournal row, string source, string destination, CancellationToken cancellationToken)
     {
+        var identity = source == row.Source || source == FileHold(row) ? row.SourceIdentity : row.StageIdentity;
+        CheckOwnedFile(row, source, identity, cancellationToken);
         int error;
         try { error = FileRenameNoReplace(-100, source, -100, destination, 1) == 0 ? 0 : Marshal.GetLastPInvokeError(); }
         catch (EntryPointNotFoundException) { error = 38; } // ENOSYS: older libc has no renameat2 entry point.
@@ -60,17 +61,6 @@ public sealed partial class LibraryStore
             // NFS can reject RENAME_NOREPLACE. link is exclusive too; plain rename is never safe here.
             if (error is not (22 or 38 or 95) || FileLinkNoReplace(source, destination) != 0)
                 throw new FileOperationConflictException("No-clobber publication failed; a path, mount, or permission may have changed. Preview recovery if the operation is pending.");
-            return false;
-        }
-        return true;
-    }
-
-    private void MoveFileNoReplace(FileJournal row, string source, string destination, CancellationToken cancellationToken)
-    {
-        var identity = source == row.Source || source == FileHold(row) ? row.SourceIdentity : row.StageIdentity;
-        CheckOwnedFile(row, source, identity, cancellationToken);
-        if (!RenameOrLinkNoReplace(source, destination))
-        {
             FlushArchivePath(Path.GetDirectoryName(destination)!, true);
             CheckOwnedFile(row, destination, identity, cancellationToken);
             File.Delete(source);
@@ -280,7 +270,7 @@ public sealed partial class LibraryStore
             : RootLabel(index) + "/" + Path.GetRelativePath(roots[index], path).Replace(Path.DirectorySeparatorChar, '/');
     }
 
-    internal static bool FileEntryExists(string path)
+    private static bool FileEntryExists(string path)
     {
         try { _ = File.GetAttributes(path); return true; }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return false; }
@@ -358,7 +348,7 @@ public sealed partial class LibraryStore
             throw new FileOperationConflictException("Cross-mount moves with source or destination-directory extended attributes (including ACLs) are unsupported; no ACLs will be stripped.");
     }
 
-    internal static string FileRevision<T>(T value)
+    private static string FileRevision<T>(T value)
     {
         using var hash = SHA256.Create();
         using var binding = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);

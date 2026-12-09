@@ -76,9 +76,6 @@ var accounts = new Accounts(databasePath);
 accounts.Bootstrap(Environment.GetEnvironmentVariable("PANELHAVEN_ADMIN_USERNAME"), Environment.GetEnvironmentVariable("PANELHAVEN_ADMIN_PASSWORD"));
 builder.Services.AddSingleton(accounts);
 builder.Services.AddSingleton(library);
-var ebookRoots = builder.Configuration.GetSection("EbookLibraries").Get<string[]>() ?? [];
-builder.Services.AddSingleton(new EbookLibrary(databasePath,
-    ebookRoots.Select(path => Path.GetFullPath(path, builder.Environment.ContentRootPath)), SpecialRoot("EbookUnsortedPath")));
 builder.Services.AddKeyedSingleton<IMetadataProvider>("comicvine", (_, _) => new ComicVine(builder.Configuration["ComicVine:ApiKey"]));
 builder.Services.AddKeyedSingleton<IMetadataProvider>("metron", (_, _) => new Metron(builder.Configuration["Metron:ApiToken"]));
 builder.Services.AddSingleton(provider => new ThumbnailStore(provider.GetRequiredService<LibraryStore>(), Path.Combine(dataPath, "thumbnails")));
@@ -169,21 +166,8 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.UseDefaultFiles();
-app.UseWhen(context => context.Request.Path.Equals("/ebooks.html", StringComparison.OrdinalIgnoreCase), page =>
-{
-    page.UseAuthentication();
-    page.Use(async (context, next) =>
-    {
-        if (context.User.Identity?.IsAuthenticated == true && context.User.FindFirstValue("must_change_password") != "true")
-            await next(context);
-        else context.Response.Redirect("/");
-    });
-});
-var staticTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
-staticTypes.Mappings[".bcmap"] = staticTypes.Mappings[".pfb"] = "application/octet-stream";
 app.UseStaticFiles(new StaticFileOptions
 {
-    ContentTypeProvider = staticTypes,
     OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache"
 });
 app.UseAuthentication();
@@ -284,7 +268,6 @@ accountApi.MapDelete("/users/{id}", async (string id, HttpContext context, Accou
     return Results.NoContent();
 }).RequireAuthorization(policy => policy.RequireRole("admin"));
 app.MapLibraryEndpoints();
-EbookLibrary.MapEndpoints(app);
 app.MapServerSettingsEndpoints();
 app.Run();
 

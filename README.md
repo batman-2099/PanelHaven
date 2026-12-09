@@ -12,7 +12,6 @@ Panel Haven is a standalone comicbook library and browser reader, built with ASP
 ## Highlights
 
 - Read **CBZ/ZIP, CBR/RAR, CB7/7z, and CBT/TAR** archives with single-page, continuous, and two-page views.
-- Switch to **Ebooks** for a separate, searchable library of DRM-free EPUB and PDF books. Resume each book with your own account without adding it to comic stacks.
 - Resume with private per-user progress, bookmarks, ratings, and reader preferences.
 - Organize a shared collection with search, filters, series/folder browsing, manual lists, and smart lists.
 - Import embedded ComicInfo/ComicBook metadata, edit catalog metadata independently, write saved changes to CBZ/ZIP, or explicitly convert a non-ZIP source to CBZ with saved metadata. Source replacements cannot be undone.
@@ -127,14 +126,6 @@ App-owned environment variables use `PANELHAVEN_`; the application project is `P
 Administrator credentials are required only when the accounts database is empty. Subsequent launches use stored password hashes; changing these environment variables does **not** reset an existing password. Remove them from your environment after initialization. Use the [account controls](docs/reference.md#account-management) for password changes and administrator resets. Email/self-service recovery is not implemented; retain administrator credentials securely.
 
 Initial configuration uses ASP.NET Core's environment-variable/command-line providers. `Libraries__0`, `Libraries__1`, etc. are server-side paths. Relative bootstrap roots and `DataPath` resolve from the application's content root (`web/` when using the commands above). Default state is `web/data/`, with the database at `DataPath/panelhaven.sqlite` and persistent signing keys in `DataPath/keys`. Administrators can subsequently manage configuration through **Server settings**.
-
-**Optional ebook library:** Set `EbookLibraries__0` to the sorted ebook folder and, optionally, `EbookUnsortedPath` to a separate incoming folder. Do not include the incoming folder in `EbookLibraries`. Additional sorted folders use `EbookLibraries__1`, etc. For Docker, bind-mount the folders and use their container paths in the service environment. Browsing only needs read access; processing needs write access to the incoming folder and the first sorted folder. Restart the server (recreate the container for Compose changes), sign in, and choose **Library → Ebooks**.
-
-Incoming books appear in **Unsorted**, not in the regular ebook catalog. On Linux, administrators can queue selected books or the current page. For each book, review the title, author, category, and destination, then accept or skip it. Acceptance files the original EPUB or PDF in the first sorted folder without overwriting another book and saves the reviewed metadata in SQLite.
-
-Administrators can also edit catalog metadata for books already on the shelf. Embedded EPUB metadata and filenames are starting suggestions, not requirements. Enter your own values or explicitly search **Open Library** by title and author and review a suggestion before saving. Only searching contacts the provider. Saved values are shared across accounts and take precedence over file tags; editing them does not rewrite the book. Filter by category (including uncategorized books), or sort by category, author, or title.
-
-The EPUB reader displays reflowable chapter text; PDFs retain their original page layout. Reading positions are private to each account and follow the book when it is filed through Unsorted.
 
 For managed settings, secrets, startup and data relocation, see [Web-based server administration](docs/reference.md#web-based-server-administration).
 

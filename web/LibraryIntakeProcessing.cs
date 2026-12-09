@@ -222,7 +222,7 @@ public sealed partial class LibraryStore
         if (!Directory.Exists(parent)) throw new UnauthorizedAccessException("Destination must be a directory.");
     }
 
-    internal static string IntakeDestinationStamp(string root, string path)
+    private static string IntakeDestinationStamp(string root, string path)
     {
         ValidateIntakeDestination(root, path);
         var parent = Path.GetDirectoryName(path)!;
@@ -407,48 +407,28 @@ public sealed partial class LibraryStore
     private static extern int IntakeSetXattr(int descriptor, byte[] name, byte[] value, nuint size, int flags);
     private static readonly byte[] IntakeNfsAclName = "system.nfs4_acl\0"u8.ToArray();
 
-    internal static byte[]? ReadIntakeNfsAcl(string path)
+    private static byte[]? ReadIntakeNfsAcl(string path)
     {
         var descriptor = ArchiveOpen(path, 0x20000 | 0x80000 | 0x800);
         if (descriptor < 0) throw new UnauthorizedAccessException("Cannot inspect processing file security.");
-        try { return ReadIntakeNfsAcl(descriptor); }
+        try
+        {
+            var size = ArchiveListFileXattr(descriptor, null, 0);
+            if (size == 0) return null;
+            // Only the observed, round-trippable NFS4 ACL is supported, never silently drop arbitrary xattrs.
+            var expectedName = IntakeNfsAclName;
+            if (size != expectedName.Length) throw new UnauthorizedAccessException("Processing refuses unsupported extended attributes.");
+            var names = new byte[(int)size];
+            if (ArchiveListFileXattr(descriptor, names, (nuint)names.Length) != size || !names.AsSpan().SequenceEqual(expectedName))
+                throw new UnauthorizedAccessException("Processing refuses unsupported or changing extended attributes.");
+            var length = ArchiveGetFileXattr(descriptor, expectedName, [], 0);
+            if (length <= 0 || length > 65536) throw new UnauthorizedAccessException("Cannot read the complete NFS4 ACL.");
+            var value = new byte[(int)length];
+            if (ArchiveGetFileXattr(descriptor, expectedName, value, (nuint)value.Length) != length)
+                throw new UnauthorizedAccessException("NFS4 ACL changed during inspection.");
+            return value;
+        }
         finally { ArchiveClose(descriptor); }
-    }
-
-    private static byte[]? ReadIntakeNfsAcl(int descriptor)
-    {
-        var size = ArchiveListFileXattr(descriptor, null, 0);
-        if (size == 0) return null;
-        // Only the observed, round-trippable NFS4 ACL is supported, never silently drop arbitrary xattrs.
-        var expectedName = IntakeNfsAclName;
-        if (size != expectedName.Length) throw new UnauthorizedAccessException("Processing refuses unsupported extended attributes.");
-        var names = new byte[(int)size];
-        if (ArchiveListFileXattr(descriptor, names, (nuint)names.Length) != size || !names.AsSpan().SequenceEqual(expectedName))
-            throw new UnauthorizedAccessException("Processing refuses unsupported or changing extended attributes.");
-        var length = ArchiveGetFileXattr(descriptor, expectedName, [], 0);
-        if (length <= 0 || length > 65536) throw new UnauthorizedAccessException("Cannot read the complete NFS4 ACL.");
-        var value = new byte[(int)length];
-        if (ArchiveGetFileXattr(descriptor, expectedName, value, (nuint)value.Length) != length)
-            throw new UnauthorizedAccessException("NFS4 ACL changed during inspection.");
-        return value;
-    }
-
-    internal static void ApplyIntakePermissions(FileStream stage, ArchiveSecurity security, byte[]? acl)
-    {
-        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var handle = stage.SafeFileHandle;
-        var fd = handle.DangerousGetHandle().ToInt32();
-        if (ReadIntakeNfsAcl(fd) is not null && acl is null)
-            throw new UnauthorizedAccessException("Destination inherits an ACL absent from the source.");
-        // Never change ownership or mode through a name a concurrent delivery could replace with a symlink.
-        if (ArchiveChown($"/proc/self/fd/{fd}", security.Owner!.Value, security.Group!.Value) != 0)
-            throw new UnauthorizedAccessException("Cannot preserve ebook ownership.");
-        File.SetUnixFileMode(handle, security.Mode!.Value);
-        if (acl is not null && IntakeSetXattr(fd, IntakeNfsAclName, acl, (nuint)acl.Length, 0) != 0)
-            throw new UnauthorizedAccessException("Cannot preserve the source NFS4 ACL.");
-        if (ArchiveStatx(fd, "", 0x1000, 0x7ff, out var stat) != 0 || stat.Owner != security.Owner || stat.Group != security.Group
-            || File.GetUnixFileMode(handle) != security.Mode || !ReadIntakeNfsAcl(fd).AsSpan().SequenceEqual(acl))
-            throw new UnauthorizedAccessException("Copied ebook security did not verify.");
     }
 
     private void ApplyIntakePermissions(IntakeJournal row, string stage)

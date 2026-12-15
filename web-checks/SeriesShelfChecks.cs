@@ -113,7 +113,9 @@ public static class SeriesShelfChecks
                 Check(pages.All(page => page.Total == all.Total && page.PageSize == 2) && pages.SelectMany(page => page.Items).SequenceEqual(all.Items)
                     && store.ListSeriesShelf("alice", kind, int.MaxValue, 2).Page == pages.Length,
                     "Shelf pagination was unstable or failed to normalize an out-of-range page.");
-                Check(all.Items.All(group => group == store.ListGroups("alice", null, "series", pageSize: 100).Items.Single(existing => existing.Key == group.Key)),
+                var groups = store.ListGroups("alice", null, "series", pageSize: 100).Items;
+                Check(all.Items.All(group => (kind == "on-deck" ? group with { ContinuationIndex = null } : group)
+                    == groups.Single(existing => existing.Key == group.Key)),
                     "Shelf cards disagreed with exact series groups, cover selection, or private counts.");
             }
             store.EditMetadata(ids["Stale1"], new(new() { ["Publisher"] = "Edited" }));
@@ -146,6 +148,17 @@ public static class SeriesShelfChecks
             Check(!store.ListSeriesShelf("alice", "on-deck").Items.Any(group => group.Key == "Legacy"), "Legacy exemption persisted after real activity aged out.");
             store.SetReadingStatus("alice", new([ids["Active1"]], false));
             Check(!store.ListSeriesShelf("alice", "on-deck").Items.Any(group => group.Key == "Active"), "Mark unread left stale activity on deck.");
+            Sql("UPDATE books SET number=CASE title WHEN 'Complete1' THEN '1' WHEN 'Complete2' THEN '2' ELSE '10' END WHERE series='Complete'");
+            store.SetReadingStatus("alice", new([ids["Complete2"]], false));
+            store.SaveProgress("alice", next.Id, new(0, false));
+            int? Continuation() => store.ListSeriesShelf("alice", "on-deck").Items.Single(group => group.Key == "Complete").ContinuationIndex;
+            Check(Continuation() == 2 && store.ListBooks("alice", null, page: 2, pageSize: 2, sort: "number",
+                groupBy: "series", groupKey: "Complete", groupVolume: -1).Items.Single().Id == next.Id,
+                "Next Issue did not prefer an in-progress issue on a later page over an earlier unread issue.");
+            Sql("UPDATE books SET availability='missing' WHERE id=$id", ("$id", next.Id));
+            Check(Continuation() == 1, "Next Issue did not fall back to the first readable unread issue.");
+            Sql("UPDATE books SET availability='missing' WHERE id=$id", ("$id", ids["Complete2"]));
+            Check(Continuation() is null, "Next Issue targeted an unavailable or completed issue.");
             var empty = store.ListSeriesShelf("nobody", "on-deck", int.MaxValue);
             Check(empty.Total == 0 && empty.Page == 1 && empty.PageSize == 12 && empty.Items.Count == 0, "Empty/default shelf paging failed.");
             Reject(() => store.ListSeriesShelf("alice", "unknown"));

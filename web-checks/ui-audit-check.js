@@ -113,6 +113,18 @@
     $("fit").focus();
     $("fit").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     assert(!display.open && document.activeElement === display.querySelector("summary"), "Escape must close display settings and restore summary focus.");
+    const bookmarks = document.querySelector(".reader-bookmarks");
+    bookmarks.querySelector("summary").click();
+    $("bookmark-name").focus();
+    assert(bookmarks.open && !display.open && document.activeElement === $("bookmark-name"), "Bookmarks must be accessible independently of Display.");
+    $("bookmark-name").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert(!bookmarks.open && document.activeElement === bookmarks.querySelector("summary"), "Escape must close Bookmarks and restore summary focus.");
+    const stageHeight = $("page-stage").clientHeight;
+    $("toggle-reader-controls").click();
+    assert(!$("next-page").getClientRects().length && $("toggle-reader-controls").getClientRects().length
+      && document.activeElement === $("page-stage") && $("page-stage").clientHeight > stageHeight, "Hiding controls must enlarge the reading area and keep a restore control.");
+    $("page-stage").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert($("next-page").getClientRects().length && document.activeElement === $("toggle-reader-controls"), "Escape must restore controls and focus.");
     $("reader-details").click();
     await waitFor(() => !$("move-archive").hidden);
     $("move-archive").click();
@@ -288,20 +300,38 @@
       localStorage.removeItem(storageKey);
       await loadPage();
       frame.style.width = "1000px";
-      await waitFor(() => element("catalog-arrangement").open);
+      await waitFor(() => element("group-by").checkVisibility());
       element("group-by").focus();
       frame.style.width = "390px";
-      await waitFor(() => !element("catalog-arrangement").open);
-      const arrangementSummary = element("catalog-arrangement").querySelector("summary");
+      await waitFor(() => !element("group-by").checkVisibility());
+      const arrangementSummary = element("advanced-filters").querySelector("summary");
       assert(doc.activeElement === arrangementSummary && element("search").checkVisibility() && !element("group-by").checkVisibility(),
         "Narrow layout must retain search and move focus before collapsing arrangement controls.");
       arrangementSummary.click();
       assert(element("group-by").checkVisibility(), "Arrange must reveal its native controls.");
-      arrangementSummary.focus();
+      element("group-by").focus();
       frame.style.width = "1000px";
-      await waitFor(() => !arrangementSummary.checkVisibility());
+      await waitFor(() => !element("advanced-filters").contains(element("group-by")));
       assert(element("group-by").checkVisibility() && doc.activeElement === element("group-by"),
         "Desktop layout must expose arrangement controls without hiding focus.");
+      const manage = doc.querySelector(".reading-list-management");
+      manage.open = true;
+      element("create-list").focus();
+      element("create-list").click();
+      await new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+      frame.style.width = "375px";
+      await waitFor(() => !element("browse-menu").open);
+      close("list-dialog");
+      const browseSummary = element("browse-menu").querySelector("summary");
+      await waitFor(() => doc.activeElement === browseSummary);
+      element("browse-menu").open = true;
+      element("manage-list-folders").focus();
+      element("manage-list-folders").click();
+      await new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+      frame.style.width = "1000px";
+      await waitFor(() => element("browse-menu").open && !browseSummary.checkVisibility());
+      close("folder-dialog");
+      await waitFor(() => doc.activeElement === manage.querySelector("summary"));
       frame.style.width = "100%";
       assert(clean(), "A clean library must not block unload.");
       element("manage-users").click();
@@ -379,7 +409,7 @@
       const draftName = "Unsaved page-bound name";
       const writeCount = privateWrites.bookmark.length;
       const typeBookmark = name => {
-        doc.querySelector(".reader-display").open = true;
+        doc.querySelector(".reader-bookmarks").open = true;
         element("bookmark-name").focus();
         element("bookmark-name").value = name;
         element("bookmark-name").dispatchEvent(new win.Event("input", { bubbles: true }));
@@ -446,7 +476,7 @@
         await waitFor(() => win.location.hash.startsWith("#reader/") && !element("reader-error").hidden && !element("reader-details").disabled);
         assert(!element("reader-view").hidden && !retry.hidden, `${kind}: failed saving must block departure and retain retry.`);
         privateFailures[kind] = false;
-        doc.querySelector(".reader-display").open = true;
+        if (kind === "bookmark") doc.querySelector(".reader-bookmarks").open = true;
         retry.focus();
         retry.click();
         await waitFor(() => retry.hidden && clean());
@@ -619,6 +649,13 @@
       element("close-reader").click();
       await waitFor(() => win.location.hash.startsWith("#reader/") && !element("reader-error").hidden && !element("reader-details").disabled);
       assert(!element("reader-view").hidden && !element("retry-save").hidden, "Source refresh must retain the unsaved-progress route guard.");
+      const callsBeforeDraft = confirmCalls;
+      typeBookmark("Keep this reading note");
+      element("leave-unsaved").click();
+      await waitFor(() => !element("leave-unsaved").disabled && /Bookmark name kept/.test(element("reader-error").textContent));
+      assert(confirmCalls === callsBeforeDraft && !clean() && element("bookmark-name").value === "Keep this reading note",
+        "Leaving without progress must never discard an unsubmitted bookmark name.");
+      element("discard-bookmark").click();
       failProgress = false;
       element("retry-save").focus();
       element("retry-save").click();

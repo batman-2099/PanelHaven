@@ -117,6 +117,12 @@
     assert($("intake-root").value === String(config.destinationRoot), "Configured destination is not available.");
     const destinationLabel = $("intake-root").selectedOptions[0].textContent;
     const destinationLocation = destinationLabel === "Archived" ? "archived" : "library";
+    input("intake-auto-score", "0");
+    const warning = $("intake-auto-help").textContent;
+    assert(match.textContent.includes("process automatically") && warning.includes("0/100") && warning.includes(destinationLabel)
+      && warning.includes("cannot be undone"), "Zero threshold did not disclose immediate processing and destination.");
+    input("intake-auto-score", "");
+    assert(match.textContent.includes("Find matches"), "Clearing the threshold did not restore manual matching.");
     input("intake-series", series);
     match.click();
     await waitFor(() => !match.disabled && $("intake-status").textContent.includes("Disposable provider failure"));
@@ -137,6 +143,7 @@
     await waitFor(() => $("intake-candidates").querySelectorAll("button").length === 2 && !match.disabled);
     assert($("intake-candidates").textContent.includes("Rank score 80/100") && !mutations.length, "Tied ranking automatically processed a candidate.");
     const accept = $("intake-candidates").querySelector("button");
+    assert($(accept.getAttribute("aria-describedby")).textContent.includes(destinationLabel), "Acceptance does not identify its destination.");
     holdPrepare = true;
     accept.click();
     await waitFor(() => !!release);
@@ -217,6 +224,7 @@
     $("intake-root").add(new Option("Invalid test destination", "999"));
     $("intake-root").value = "999";
     change("intake-root");
+    assert($("intake-candidates").textContent.includes("Invalid test destination"), "Acceptance still shows the previous destination.");
     $("intake-candidates").querySelector("button").click();
     await waitFor(() => !$("intake-candidates").querySelector("button").disabled && $("intake-status").textContent.includes("Persisted status checked"));
     assert($("intake-dialog").open && processStatuses.length === 2 && (await readJson(`${base}/intake-processing`)).revision === status.revision,

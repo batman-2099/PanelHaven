@@ -18,6 +18,7 @@
   assert(config.bookIds?.length === 3 && new Set(config.bookIds).size === 3, 'Supply issue 1/2/3 bookIds.');
   assert(!$('library-view').hidden && !document.querySelector('dialog[open]'), 'Start on an idle Library page.');
   const originalFetch = window.fetch;
+  const originalConfirm = window.confirm;
   const get = async path => {
     const response = await originalFetch(path);
     assert(response.ok, `Fixture request failed: ${path}`);
@@ -83,7 +84,7 @@
     await waitFor(() => !$('reader-view').hidden && $('details-dialog').open && !$('edit-metadata').hidden, 'Metadata return did not restore reader details.');
     document.querySelector('[data-close="details-dialog"]').click();
   };
-  let savedProgress = null;
+  let savedProgress = null, failedWrites = 0;
   let failLookup = false, failSave = false, holdLookup = false, release, held = false;
   window.fetch = async (input, options = {}) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -98,8 +99,10 @@
         return response;
       }
     }
-    if (failSave && method === 'POST' && url.pathname === `${path(ids[0])}/progress`)
+    if (failSave && method === 'POST' && url.pathname === `${path(ids[0])}/progress`) {
+      failedWrites++;
       return new Response('Injected progress save failure', { status: 503 });
+    }
     if (method === 'POST' && url.pathname === `${path(ids[0])}/progress`) {
       const response = await originalFetch(input, options);
       if (response.ok) savedProgress = JSON.parse(options.body);
@@ -203,15 +206,32 @@
     await waitFor(() => !$('retry-save').hidden, 'Progress failure was not surfaced.');
     $('next-page').click();
     await waitFor(() => onBook(ids[0]) && !$('reader-error').hidden && /before leaving/i.test($('reader-error').textContent), 'Failed progress save did not block issue navigation.');
+    let prompt;
+    window.confirm = message => { prompt = message; return false; };
+    $('leave-unsaved').click();
+    await waitFor(() => prompt && !$('leave-unsaved').disabled, 'Leaving without progress must require confirmation.');
+    assert(/progress/i.test(prompt) && onBook(ids[0]) && !$('retry-save').hidden, 'Cancelling must preserve failed progress for retry.');
     failSave = false;
     $('retry-save').click();
     await waitFor(() => $('retry-save').hidden && savedProgress?.page === 2, 'Real progress retry did not recover.');
     await nextReady();
     await advance(ids[1]);
-    console.log('PASS: real normal pages, single/spread/continuous issue boundaries, saved outgoing progress, no successor, Series/Number cache invalidation; injected lookup retry, stale reader/identity response isolation, and save-failure route protection.');
+    await open(ids[0]);
+    failSave = true;
+    await go(1);
+    await waitFor(() => !$('leave-unsaved').hidden, 'Persistent progress failure needs an explicit exit.');
+    const attempts = failedWrites;
+    prompt = null;
+    window.confirm = message => { prompt = message; return true; };
+    $('leave-unsaved').click();
+    await waitFor(() => !$('library-view').hidden && $('reader-view').hidden, 'Confirmed exit must return to the library.');
+    assert(/progress/i.test(prompt) && failedWrites === attempts && (await get(path(ids[0]))).currentPage === 2,
+      'Confirmed exit must not re-save the abandoned position or overwrite the last saved page.');
+    console.log('PASS: normal pages, issue boundaries, outgoing progress, cache invalidation, stale response isolation, retry and confirmed save-failure exit.');
   } finally {
     failSave = false;
     window.fetch = originalFetch;
+    window.confirm = originalConfirm;
     release?.();
   }
 })();

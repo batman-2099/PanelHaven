@@ -14,7 +14,7 @@
   };
   const area = { "Your library": "library", "Archived comicbooks": "archived", "Unsorted intake": "unsorted" }[$("library-title").textContent];
   assert(area && !$("library-view").hidden && !document.querySelector("dialog[open]"), "Start on the idle library page.");
-  $("catalog-arrangement").open = true;
+  $("advanced-filters").open = true;
   $("clear-selection").click();
   $("group-by").value = "none";
   $("stack-by").value = "none";
@@ -27,12 +27,20 @@
   const cover = cards[1].querySelector(".cover-button");
   try {
     first.click();
+    const actions = document.querySelector(".selection-tools");
+    cards.at(-1).scrollIntoView();
+    const bar = actions.querySelector("summary").getBoundingClientRect();
+    assert(bar.top >= 0 && bar.bottom <= innerHeight, "Selection actions must stay reachable down the grid.");
+    actions.open = true;
     $("select-page").click();
     assert(cards.every(card => card.querySelector("input[type=checkbox]").checked), "Select page must select every book on this page.");
     $("select-page").click();
     assert(cards.every(card => !card.querySelector("input[type=checkbox]").checked) && document.querySelector(".selection-toolbar").hidden, "Clicking again must clear selection and leave selection mode.");
     first.click();
+    const name = cover.getAttribute("aria-label");
+    assert(second.tabIndex === -1 && cover.tabIndex === 0, "Selection mode needs only one tab stop for toggling each book.");
     cover.click();
+    assert(cover.getAttribute("aria-label") === name && cover.getAttribute("aria-pressed") === "true", "A pressed cover must keep its toggle name.");
     assert(first.checked && second.checked && !$("details-dialog").open && !$("library-view").hidden, "Cover click must add to selection, not open a book.");
     cover.click();
     assert(first.checked && !second.checked, "Clicking a selected cover must deselect it.");
@@ -90,7 +98,7 @@
       $("browse-menu").open = true;
       $("browse-nav").querySelector(`[data-area="${area}"]`).click();
       await waitFor(() => idle() && $("library-title").textContent === title);
-      $("catalog-arrangement").open = true;
+      $("advanced-filters").open = true;
       $("stack-by").value = "none";
       $("stack-by").dispatchEvent(new Event("change", { bubbles: true }));
       await waitFor(idle);
@@ -118,7 +126,7 @@
     await setStatus(view === "completed" ? "unread" : "completed");
     assert(!checkbox(archivedId), "A mismatched status must exclude the Archived list member.");
     await setStatus(view);
-    assert(checkbox(archivedId) && $("reading-list").value === config.listId && $("library-title").textContent === "Archived comicbooks", "Status must filter the list without switching areas.");
+    assert(checkbox(archivedId) && $("reading-list").value === config.listId && $("library-title").textContent === `Archived comicbooks · ${list.name} · ${$("book-status").selectedOptions[0].text}`, "Status must filter the list without switching areas.");
     select(archivedId);
     $("remove-list-books").click();
     await waitFor(() => idle() && !checkbox(archivedId) && !$("delete-list").disabled);

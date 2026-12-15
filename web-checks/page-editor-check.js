@@ -57,6 +57,15 @@
     assert(retry.disabled && image.src === initialSource, "Thumbnail retry bypassed the loading guard.");
     release(); release = null;
     await waitFor(() => !$("reset-page-changes").disabled);
+    const dialog = $("page-metadata-dialog");
+    dialog.scrollTop = dialog.scrollHeight;
+    const bounds = dialog.getBoundingClientRect();
+    for (const button of [close, $("save-page-changes"), $("reset-page-changes")]) {
+      const rect = button.getBoundingClientRect();
+      assert(rect.height >= 44 && rect.top >= bounds.top && rect.bottom <= bounds.bottom
+        && rect.left >= bounds.left && rect.right <= bounds.right, "Page editor action out of reach at the last page.");
+    }
+    dialog.scrollTop = 0;
     const bookmarkInput = field(0, "bookmark"), initialOrder = orderInView();
     bookmarkInput.focus();
     bookmarkInput.value = bookmark;

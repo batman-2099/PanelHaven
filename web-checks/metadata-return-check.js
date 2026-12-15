@@ -9,10 +9,10 @@
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   };
-  const idle = area => !$('library-view').hidden && $('library-title').textContent === (area === 'archived' ? 'Archived comicbooks' : 'Your library') && !$('books').hasAttribute('aria-busy') && /^Page \d+ of \d+$/.test($('library-page').textContent);
+  const idle = area => !$('library-view').hidden && history.state?.catalog?.location === area && !$('books').hasAttribute('aria-busy') && /^Page \d+ of \d+$/.test($('library-page').textContent);
   const editor = () => !$('metadata-view').hidden && !$('metadata-controls').disabled;
   assert(idle('library') && !$('admin-actions').hidden && !document.querySelector('dialog[open]'), 'Start on the idle Library as administrator.');
-  $('catalog-arrangement').open = true;
+  $('advanced-filters').open = true;
   $('stack-by').value = 'none';
   $('stack-by').dispatchEvent(new Event('change', { bubbles: true }));
   await wait(() => idle('library'));

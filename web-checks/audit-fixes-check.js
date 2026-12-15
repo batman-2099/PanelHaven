@@ -42,6 +42,7 @@
     assert(card, 'Returned browsing criteria must still have a result.');
     const checkbox = card.querySelector('[data-book-id]');
     checkbox.click();
+    document.querySelector('.selection-tools summary').click();
     assert(document.querySelector('.selection-hint').checkVisibility(), 'Selection instructions must be visible.');
     const details = card.querySelector('.book-details');
     details.focus(); details.click();
@@ -106,6 +107,8 @@
     const fixture = $('books').querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`);
     assert(fixture && !$('archive-selected').hidden, 'The fresh disposable fixture must be on this Library page in an admin session.');
     fixture.click();
+    document.querySelector('.selection-tools summary').click();
+    assert($('archive-hint').checkVisibility() && $('archive-selected').checkVisibility(), 'Archive must visibly explain that it moves files.');
     $('archive-selected').click();
     await waitFor(() => releaseArchive);
     assert(!document.querySelector('dialog[open]'), 'Archive must remain inline while applying.');

@@ -70,28 +70,41 @@
     assert(first.total > 24 && !$('next-books').disabled, `${kind} needs at least 25 eligible fixture series.`);
     $('next-books').click();
     await waitFor(idle);
-    const { key, volume } = (await checkPage(2)).items[0];
+    const shelf = await checkPage(2);
+    const { key, volume, continuationIndex } = shelf.items[0];
+    const collision = shelf.items.some(item => item.key === key && item.volume !== volume);
+    const label = collision ? `${key}, ${volume == null ? 'Volume unknown' : `Vol. ${volume}`}` : key;
+    const size = Number($('page-size').value);
+    const page = kind === 'on-deck' ? Math.floor(continuationIndex / size) + 1 : 1;
     const cover = cards()[0], focusKey = cover.dataset.libraryFocus;
     const savedPage = $('library-page').textContent;
     cover.focus(); cover.click();
     await waitFor(() => !$('group-navigation').hidden && idle());
-    assert($('group-label').textContent === key && $('book-status').value === kind && $('group-by').value === 'none' && $('stack-by').value === 'series',
+    assert($('group-label').textContent === label && $('book-status').value === kind && $('group-by').value === 'none' && $('stack-by').value === 'series',
       'Series view did not open the exact group or retain its mode.');
     assert($('book-sort').value === 'number' && $('sort-direction').value === 'asc', 'Series issues did not use ascending issue order.');
     assert(!$('book-sort').disabled && !$('sort-direction').disabled, 'Opened series did not enable Arrange controls.');
-    const response = await fetch(`/api/books?${new URLSearchParams({ location: 'library', groupBy: 'series', groupKey: key, groupVolume: volume ?? -1, status: 'all', sort: 'number', direction: 'asc', page: '1', pageSize: $('page-size').value })}`);
+    const response = await fetch(`/api/books?${new URLSearchParams({ location: 'library', groupBy: 'series', groupKey: key, groupVolume: volume ?? -1, status: 'all', sort: 'number', direction: 'asc', page, pageSize: size })}`);
     assert(response.ok, 'Could not read the opened series.');
     const books = await response.json();
     const expected = JSON.stringify(books.items.map(book => book.id));
     assert(books.items.length && JSON.stringify(bookIds()) === expected,
       'Opened series order or membership differs from the real books API.');
+    if (kind === 'on-deck') {
+      const readable = books.items.filter(book => !book.completed && book.availability === 'available' && book.pageCount > 0);
+      const next = readable.find(book => book.started) ?? readable[0];
+      assert(next && next.id === books.items[continuationIndex % size]?.id &&
+        document.activeElement.dataset.libraryFocus === `book:${next.id}`,
+        'Next Issue did not focus the in-progress or first unread cover on the continuation page.');
+    }
     history.back();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement?.dataset.libraryFocus === focusKey);
     assert($('book-status').value === kind && $('library-page').textContent === savedPage,
       'Browser Back lost the originating series view or page.');
     await checkPage(2);
     history.forward();
-    await waitFor(() => idle() && !$('group-navigation').hidden && $('group-label').textContent === key);
+    await waitFor(() => idle() && !$('group-navigation').hidden && $('group-label').textContent === label);
+    if (kind === 'on-deck') await waitFor(() => document.activeElement.dataset.libraryFocus === `book:${books.items[continuationIndex % size].id}`);
     assert($('book-status').value === kind && JSON.stringify(bookIds()) === expected, 'Browser Forward did not reopen the same series.');
     $('back-to-groups').click();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement?.dataset.libraryFocus === focusKey);

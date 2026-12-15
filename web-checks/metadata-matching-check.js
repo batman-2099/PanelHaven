@@ -91,6 +91,10 @@
     assert(!$("intake-candidates").children.length && saves === 0, "Cancelled search published candidates or saved metadata.");
     searchMode = "matches";
     $("intake-auto-score").value = "91";
+    $("intake-auto-score").dispatchEvent(new Event("input", { bubbles: true }));
+    assert(["comicvine", "metron"].every(provider => $(`intake-match-${provider}`).textContent.includes("save automatically"))
+      && $("intake-auto-help").textContent.includes("91/100") && $("intake-auto-help").textContent.includes("catalog metadata"),
+      "Metadata auto-accept did not disclose the score and catalog-only save.");
     $("intake-match-metron").click();
     await waitFor(() => !$("intake-match-metron").disabled && $("intake-candidates").querySelector("button"));
     assert(saves === 0, "Below-threshold search automatically accepted metadata.");
@@ -98,10 +102,11 @@
     await waitFor(() => saves === 1 && !$("intake-match-metron").disabled);
     assert($("intake-dialog").open && (await read(`${base}/metadata`)).fields.Title === "Concurrent edit", "Stale acceptance overwrote another edit.");
     $("intake-auto-score").value = "90";
+    $("intake-auto-score").dispatchEvent(new Event("input", { bubbles: true }));
     holdSave = true;
     $("intake-match-comicvine").click();
     await waitFor(() => !!release);
-    assert(searches.at(-1) === "comicvine" && candidate.provider === "comicvine", "Comicvine Match reused the preceding Metron search.");
+    assert(searches.at(-1) === "comicvine" && candidate.provider === "comicvine", "Comic Vine Match reused the preceding Metron search.");
     const providerLink = $("intake-candidates").querySelector("a");
     assert(providerLink?.href === candidate.url && providerLink.rel === "noopener noreferrer" && providerLink.target === "_blank",
       "Comic Vine candidate links lost their provider URL or safe external-link attributes.");
@@ -121,7 +126,7 @@
     assert(JSON.stringify(before.custom) === JSON.stringify(after.custom) && beforeBook.location === afterBook.location
       && beforeBook.currentPage === afterBook.currentPage && !fileOperation && saves === 2, "Catalog acceptance changed source location, private state, custom metadata, or retried a save.");
     assert(acceptedProviders.join(",") === "metron,comicvine", "Acceptance lost either candidate's provider identity.");
-    console.log("PASS: explicit Comicvine/Metron button requests, independent credential availability, provider-bound acceptance, search failure/cancellation, stale-write refusal, guarded one-click acceptance and catalog-only behavior. Provider responses simulated.");
+    console.log("PASS: explicit Comic Vine/Metron button requests, independent credential availability, provider-bound acceptance, search failure/cancellation, stale-write refusal, guarded one-click acceptance and catalog-only behavior. Provider responses simulated.");
   } finally {
     release?.();
     window.fetch = originalFetch;

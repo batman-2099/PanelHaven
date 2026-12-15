@@ -31,19 +31,35 @@
     const schema = await fetch("/api/metadata-fields").then(response => response.json());
     const rows = [...$("metadata-fields").querySelectorAll(".metadata-change")];
     assert(rows.length === schema.length && schema.every(field => rows.some(row => row.dataset.field === field.name)), "Grouping lost a metadata field.");
-    assert(rows.every(row => row.checkVisibility()) && $("add-custom-value").checkVisibility(),
-      "Metadata fields or custom values start collapsed.");
     assert(rows.every(row => row.tagName === "FIELDSET" && row.querySelector("legend")), "Metadata fields lack contextual groups.");
     const title = rows.find(row => row.dataset.field === "Title");
+    const month = rows.find(row => row.dataset.field === "Month");
+    assert(title.checkVisibility() && !month.checkVisibility() && $("add-custom-value").checkVisibility()
+      && !title.querySelector(".change-action").checkVisibility(), "Initial field disclosure or action visibility is incorrect.");
+    const search = value => {
+      $("metadata-field-search").value = value;
+      $("metadata-field-search").dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    search("Month");
+    assert(month.checkVisibility(), "Searching did not reveal a collapsed field.");
+    month.querySelector(".apply-change").click();
+    const monthValue = month.querySelector(".metadata-value");
+    monthValue.value = "13";
+    change(monthValue);
+    search("Title");
+    assert(!month.checkVisibility() && !$("metadata-form").reportValidity()
+      && monthValue.checkVisibility() && monthValue.value === "13" && document.activeElement === monthValue,
+      "Validation failed to reveal and focus the filtered invalid draft.");
+    month.querySelector(".apply-change").click();
     const selected = title.querySelector(".apply-change");
     selected.checked = true;
     change(selected);
+    assert(title.querySelector(".change-action").checkVisibility(), "Checking a field did not reveal its action.");
     $("metadata-changed-only").checked = true;
     change($("metadata-changed-only"));
     assert(!title.hidden && rows.filter(row => !row.hidden).length === 1, "Checked-only filter lost the selected field.");
     assert($("metadata-change-summary").textContent.includes("Title"), "Checked-field summary lacks field context.");
-    $("metadata-field-search").value = "no matching field";
-    $("metadata-field-search").dispatchEvent(new Event("input", { bubbles: true }));
+    search("no matching field");
     assert(rows.every(row => row.hidden) && selected.checked && rows.length === $("metadata-fields").querySelectorAll(".metadata-change").length, "Searching changed the metadata draft.");
     $("add-custom-value").click();
     const custom = $("custom-values").lastElementChild;
@@ -67,8 +83,7 @@
     assert(document.activeElement === $("add-custom-value"), "Discarding a custom row lost focus.");
     $("add-custom-value").click();
     assert($("custom-values").lastElementChild.querySelector("legend").textContent !== unnamed, "Adding after discard reused another unnamed row's label.");
-    $("metadata-field-search").value = unnamed;
-    $("metadata-field-search").dispatchEvent(new Event("input", { bubbles: true }));
+    search(unnamed);
     custom.querySelector("button").focus();
     custom.querySelector("button").click();
     assert(document.activeElement === $("add-custom-value") && document.activeElement.checkVisibility(), "Discarding a filtered row lost visible focus.");
@@ -166,6 +181,16 @@
     await forward;
     await waitFor(() => !$("library-view").hidden && $("books").getAttribute("aria-busy") !== "true");
     $("clear-selection").click();
+    const browse = $("browse-menu");
+    browse.open = true;
+    browse.querySelector(".reading-list-management").open = true;
+    $("manage-list-folders").focus();
+    $("manage-list-folders").click();
+    document.querySelector('[data-close="folder-dialog"]').click();
+    const mobileBrowse = browse.querySelector("summary").checkVisibility();
+    assert(document.activeElement === (mobileBrowse ? browse.querySelector("summary") : $("manage-list-folders")), "Folder dialog lost Browse focus.");
+    browse.open = true;
+    $("create-list").focus();
     $("create-list").click();
     assert($("list-kind").value === "manual" && !$("list-controls").disabled && !$("save-list").disabled, "Manual list depends on smart-rule loading.");
     $("list-kind").value = "smart";
@@ -198,6 +223,7 @@
     emptyGroup.querySelector(":scope > button:last-child").click();
     assert(document.activeElement === $("list-match") && !document.activeElement.disabled, "Removing an empty group at the rule limit focused a disabled control.");
     document.querySelector('[data-close="list-dialog"]').click();
+    assert(document.activeElement === (mobileBrowse ? browse.querySelector("summary") : $("create-list")), "List dialog lost Browse focus.");
     $("manage-users").click();
     await waitFor(() => !$("user-controls").disabled);
     for (const row of $("user-list").children) {

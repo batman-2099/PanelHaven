@@ -136,6 +136,8 @@
     change($('list-folder'), folder);
     $('preview-list').click();
     await waitFor(() => !$('save-list').disabled);
+    assert($('list-preview-page').closest('nav').hidden === (baseline.total <= 12) && $('list-preview-status').textContent.includes(`${baseline.total} matching books`),
+      'Preview must report Library-wide matches and only show navigation for multiple pages.');
     failSave = true;
     $('list-form').requestSubmit();
     await waitFor(() => !$('list-controls').disabled);

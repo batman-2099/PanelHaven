@@ -46,6 +46,9 @@
         assert(nextStatus.state === "none", "Advancing must not automatically process the next comicbook.");
         assert(document.activeElement === $("intake-queue"), "Queue advancement must restore keyboard focus.");
       }
+      const series = $("intake-series").value, number = $("intake-number").value;
+      if (series) assert($("intake-queue").selectedOptions[0].textContent === `${series}${number ? ` #${number}` : ""} — needs review`,
+        "Queue should identify the comicbook before its review status, without shared folder prefixes.");
       const currentCover = $("intake-current-cover").querySelector("img");
       previousCover?.dispatchEvent(new Event("error"));
       await currentCover.decode();

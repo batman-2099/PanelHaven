@@ -131,7 +131,7 @@ For managed settings, secrets, startup and data relocation, see [Web-based serve
 
 ## Comic Vine and Metron support
 
-Administrators can use **Comicvine Match** or **Metron Match** in **Find metadata** (Book details) and **Process comicbooks**. Configure either provider or both; each button searches only its named provider, with no automatic fallback or server-wide provider switch.
+Administrators can use **Comic Vine: Find matches** or **Metron: Find matches** in **Find metadata** (Book details) and **Process comicbooks**. Configure either provider or both; each button searches only its named provider, with no automatic fallback or server-wide provider switch.
 
 ### Configure credentials
 

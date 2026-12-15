@@ -18,14 +18,20 @@
   assert(!$('library-view').hidden && !menu.hidden && $('library-title').textContent === titles.library && $('book-status').value === 'all' && !$('books').hasAttribute('aria-busy') && loaded() && !document.querySelector('dialog[open]'), 'Start in a successfully loaded Library with All books and no dialog open.');
   $('account-menu').open = true;
   assert($('server-settings').checkVisibility() === (session.role === 'admin') && $('change-password').checkVisibility(), 'Account menu does not respect this role.');
-  $('account-menu').open = false;
+  $('change-password').focus();
+  $('logout').focus();
+  assert(!$('account-menu').open && document.activeElement === $('logout'), 'Account menu obscured the next keyboard target.');
   const waitForScope = async (area, view, selector) => {
     const deadline = Date.now() + 10000;
-    while (location.hash !== (area === 'unsorted' ? '#unsorted' : '#library') || $('library-title').textContent !== titles[area] || $('book-status').value !== view || $('books').hasAttribute('aria-busy') || !nav.querySelector(`${selector}[aria-current="page"]`)) {
+    while (location.hash !== (area === 'unsorted' ? '#unsorted' : '#library') || $('book-status').value !== view || $('books').hasAttribute('aria-busy') || !nav.querySelector(`${selector}[aria-current="page"]`)) {
       if (Date.now() > deadline) throw new Error(`Did not restore ${area}/${view} with the correct URL, filters and active destination.`);
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     assert(nav.querySelectorAll('[aria-current]').length === 1, 'More than one active destination.');
+    const title = selector.startsWith('[data-list') ? $('reading-list').selectedOptions[0].text.replace(/ \(smart\)$/, '')
+      : view === 'all' ? titles[area] : nav.querySelector(selector).textContent.trim();
+    assert($('library-title').textContent === title && document.title.startsWith(title + ' —'), 'Page and browser titles must identify the selected scope.');
+    assert($('library-title').classList.contains('sr-only') === (title === titles.library), 'Only the default library heading should be hidden.');
     assert(loaded(), `${area}/${view}: ${$('library-status').textContent}`);
   };
   const choose = async (area, view, selector) => {

@@ -1,7 +1,7 @@
 // Run in the browser console on an idle, unfiltered Library page. Read-only real API/render checks.
 // Fixture: <=96 books, >24 (publisher, series) stacks, whole-number issues with differing
 // stack minima/maxima, and a shared named series in two publishers on the first 24-stack page.
-// Example: Press A/B each have 15 series (5 shared), two issues per series: 2+i and 10+i.
+// Include both unknown and numbered volumes for one series under one publisher on page one.
 (async () => {
   const $ = id => document.getElementById(id);
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -53,7 +53,18 @@
       const items = result.items.slice(section.start, section.start + section.count);
       same(content.map(card => stacked ? card.querySelector('h3')?.textContent : card.querySelector('[data-book-id]')?.dataset.bookId),
         items.map(item => stacked ? item.label : item.id), 'Section membership or Arrange order differs from the API.');
-      if (stacked) assert(content.every((card, i) => card.querySelector('progress')?.value === items[i].completionPercent), 'Stack progress differs from its private API aggregate.');
+      if (stacked) content.forEach((card, i) => {
+        const item = items[i];
+        const collision = items.some(other => other.label === item.label && other.volume !== item.volume);
+        const volume = collision ? (item.volume == null ? 'Volume unknown' : `Vol. ${item.volume}`) : undefined;
+        const label = volume ? `${item.label}, ${volume}` : item.label;
+        assert(card.querySelector('.stack-volume')?.textContent === volume &&
+          card.querySelector('.cover-button').getAttribute('aria-label') === `View ${label}`,
+          'Volume must distinguish same-section collisions only, including the accessible name.');
+        const progress = card.querySelector('progress');
+        assert(progress?.value === item.completionPercent && progress.getAttribute('aria-label').startsWith(`${label}:`),
+          'Stack progress does not describe the correct volume.');
+      });
     });
     assert(new Set(cards().map(card => card.dataset.libraryFocus)).size === entries.length, 'Section/stack focus identities collide.');
     assert($('library-page').textContent === `Page ${page} of ${Math.ceil(result.total / 24)}` && $('library-page-bottom').textContent === $('library-page').textContent, 'Pagers disagree with API totals.');
@@ -82,6 +93,10 @@
   const pair = first.entries.find(entry => first.entries.some(other => other.section !== entry.section && other.item.key === entry.item.key));
   assert(pair, 'Fixture needs one series under two publishers on page one.');
   const twin = first.entries.find(entry => entry.section !== pair.section && entry.item.key === pair.item.key);
+  const unknown = first.entries.find(entry => entry.item.volume == null && first.entries.some(other =>
+    other.section === entry.section && other.item.key === entry.item.key && other.item.volume != null));
+  assert(unknown, 'Fixture needs a mixed unknown/numbered volume collision on page one.');
+  const numbered = first.entries.find(entry => entry.section === unknown.section && entry.item.key === unknown.item.key && entry.item.volume != null);
   for (const direction of ['asc', 'desc']) {
     await change('sort-direction', direction);
     const all = await get('book-groups', { groupBy: 'series', sectionBy: 'publisher', direction });
@@ -130,7 +145,7 @@
   await change('sort-direction', 'desc');
   assert(!sections()[closedIndex].open, 'Arrange change lost the collapsed publisher.');
   await change('sort-direction', 'asc');
-  for (const entry of [pair, twin]) {
+  for (const entry of new Set([pair, twin, unknown, numbered])) {
     const sectionIndex = first.result.sections.findIndex(section => section.key === entry.section);
     if (!sections()[sectionIndex].open) {
       sections()[sectionIndex].querySelector('summary').click();
@@ -140,6 +155,8 @@
     const focusKey = cover.dataset.libraryFocus;
     const expected = members(entry).map(book => book.id).sort();
     cover.focus(); cover.click(); await waitFor(() => idle() && !$('group-navigation').hidden);
+    assert($('group-label').textContent === cover.getAttribute('aria-label').slice('View '.length),
+      'Opened stack label lost its volume distinction.');
     assert($('group-by').value === 'publisher' && $('stack-by').value === 'series' && !$('book-sort').disabled && !$('sort-direction').disabled, 'Opening a stack changed independent controls.');
     same(bookIds().sort(), expected, 'Opening a stack leaked books from another publisher or volume.');
     await change('sort-direction', 'desc');

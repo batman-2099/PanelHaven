@@ -64,6 +64,7 @@
     const groupKey = group.dataset.libraryFocus;
     const originSort = $('book-sort').value;
     group.focus(); group.click(); await waitFor(idle);
+    assert(document.activeElement === $('group-label') && $('group-label').checkVisibility(), 'Opening a stack must focus its visible heading.');
     const groupMembers = () => [...$('books').querySelectorAll('[data-book-id]')].map(input => input.dataset.bookId).sort().join();
     const members = groupMembers();
     await change('book-sort', 'number');

@@ -403,17 +403,19 @@ browseMenu.addEventListener("focusout", event => {
 
 function updateCatalogArrangement() {
   const arrangement = $("catalog-arrangement");
-  const summary = arrangement.querySelector("summary");
+  const filters = $("advanced-filters");
+  const summary = filters.querySelector("summary");
   const focused = document.activeElement;
-  summary.hidden = false;
-  if (narrowCatalog.matches && arrangement.contains(focused)) summary.focus();
-  arrangement.open = !narrowCatalog.matches;
-  if (!narrowCatalog.matches && focused === summary) ($("group-by").disabled ? $("library-title") : $("group-by")).focus();
-  summary.hidden = !narrowCatalog.matches;
+  if (narrowCatalog.matches) summary.after(arrangement);
+  else document.querySelector(".library-controls").prepend(arrangement);
+  if (arrangement.contains(focused)) (narrowCatalog.matches && !filters.open ? summary : focused).focus();
 }
 narrowCatalog.addEventListener("change", updateCatalogArrangement);
 updateCatalogArrangement();
 
+$("account-menu").addEventListener("focusout", event => {
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+});
 $("account-menu").addEventListener("click", (event) => {
   if (!event.target.closest("button") || event.target.closest("#scan-panel, #scan-log-controls")) return;
   $("account-menu").open = false;
@@ -431,20 +433,39 @@ document.addEventListener("click", (event) => {
   if (narrowCatalog.matches && !browseMenu.contains(event.target)) browseMenu.open = false;
 });
 
-const readerDisplay = document.querySelector(".reader-display");
-readerDisplay.addEventListener("focusout", (event) => {
-  if (!readerDisplay.contains(event.relatedTarget)) readerDisplay.open = false;
+const readerPanels = document.querySelectorAll(".reader-toolbar > details");
+for (const panel of readerPanels) {
+  panel.addEventListener("focusout", (event) => {
+    if (!panel.contains(event.relatedTarget)) panel.open = false;
+  });
+  panel.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !panel.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    panel.open = false;
+    panel.querySelector("summary").focus();
+  });
+}
+$("reader-view").addEventListener("pointerdown", (event) => {
+  for (const panel of readerPanels) if (panel.open && !panel.contains(event.target)) panel.open = false;
 });
-readerDisplay.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !readerDisplay.open) return;
-  event.preventDefault();
-  event.stopPropagation();
-  readerDisplay.open = false;
-  readerDisplay.querySelector("summary").focus();
+
+const readerControls = $("toggle-reader-controls");
+function showReaderControls(visible) {
+  readerControls.setAttribute("aria-expanded", String(visible));
+  readerControls.textContent = visible ? "Hide controls" : "Show controls";
+}
+readerControls.addEventListener("click", () => {
+  const visible = readerControls.getAttribute("aria-expanded") === "false";
+  showReaderControls(visible);
+  if (!visible) $("page-stage").focus({ preventScroll: true });
 });
 
 function clearReader() {
   stopReaderView();
+  showReaderControls(true);
+  for (const panel of readerPanels) panel.open = false;
+  $("leave-unsaved").hidden = true;
   for (const entry of pages) releasePage(entry);
   pages = [];
   readingOrder = [];
@@ -668,7 +689,7 @@ function signedIn(data) {
   $("delete-selected").hidden = data.role !== "admin";
   deletion = null;
   deletionBusy = false;
-  loadLists();
+  if (/^#(settings$|metadata\/|reader\/)/.test(location.hash)) loadLists();
   scheduleRoute();
   if (data.role === "admin") requestScan();
 }
@@ -735,8 +756,6 @@ function setCatalogLocation(value) {
   }
   const intake = value === "unsorted";
   const label = intake ? "Unsorted" : value === "archived" ? "Archived" : "Library";
-  $("library-title").textContent = intake ? "Unsorted intake" : value === "archived" ? "Archived comicbooks" : "Your library";
-  $("library-title").classList.toggle("sr-only", value === "library");
   $("catalog-home").href = $("settings-catalog-back").href = intake ? "#unsorted" : "#library";
   $("catalog-home").setAttribute("aria-label", `Panel Haven ${label}`);
   $("settings-catalog-back").textContent = `Back to ${label}`;
@@ -767,15 +786,15 @@ function restoreLibraryFocus(key, generation) {
     closedSections.delete(section.dataset.sectionKey);
     rememberCatalogView();
   }
-  (target && !target.closest("[hidden]") ? target : $("library-title")).focus();
+  (target && !target.closest("[hidden]") ? target : $(groupKey === null ? "library-title" : "group-label")).focus();
 }
 
 
-function seriesProgress(book) {
+function seriesProgress(book, label) {
   const progress = document.createElement("progress");
   progress.max = 100;
   progress.value = book.completionPercent;
-  progress.setAttribute("aria-label", `${book.label}: ${book.completionPercent}% of books completed`);
+  progress.setAttribute("aria-label", `${label}: ${book.completionPercent}% of books completed`);
   const meter = textElement("div", "", "series-progress");
   const percentage = textElement("span", `${book.completionPercent}%`);
   percentage.setAttribute("aria-hidden", "true");
@@ -794,7 +813,7 @@ function rememberCatalogView() {
   history.replaceState({ catalog: catalogReturn }, "", location.href);
 }
 
-function openBookGroup(book, key, section) {
+function openBookGroup(book, key, section, label) {
   libraryReturnFocus = key;
   rememberCatalogView();
   history.pushState(null, "", location.href);
@@ -802,10 +821,12 @@ function openBookGroup(book, key, section) {
     filters: Object.fromEntries(catalogControls.map(id => [id, $(id).value])) };
   groupKey = book.key;
   sectionKey = section;
-  groupLabel = book.label;
-  libraryPage = 1;
+  groupLabel = label;
+  const next = seriesView() === "on-deck" ? book.continuationIndex : null;
+  const pageSize = Number($("page-size").value);
+  libraryPage = next == null ? 1 : Math.floor(next / pageSize) + 1;
   clearSelection();
-  loadLibrary(true);
+  loadLibrary("group", next == null ? null : next % pageSize);
 }
 
 function seriesView() {
@@ -816,11 +837,20 @@ function updateReadingStatusControls() {
   updateBrowseNavigation();
   const series = Boolean(seriesView());
   const seriesRoot = series && groupKey === null;
-  for (const option of $("book-status").querySelectorAll("[data-series-view]")) option.disabled = catalogLocation !== "library";
+  const area = catalogLocation === "unsorted" ? "Unsorted intake" : catalogLocation === "archived" ? "Archived comicbooks" : "";
+  const status = $("book-status");
+  const scope = [area, activeList()?.name, status.value !== "all" && status.selectedOptions[0]?.text].filter(Boolean).join(" · ");
+  $("library-title").textContent = scope || "Your library";
+  $("library-title").classList.toggle("sr-only", !scope);
+  if (!$("library-view").hidden) document.title = `${$("library-title").textContent} — Panel Haven`;
+  for (const option of status.querySelectorAll("[data-series-view]")) option.disabled = catalogLocation !== "library";
   for (const control of $("search-form").querySelectorAll("input, button:not(#refresh-library)")) control.disabled = series;
-  for (const id of ["book-rating", "publisher", "book-availability"]) $(id).disabled = series;
+  for (const id of ["book-rating", "publisher", "book-availability", "group-by", "stack-by"]) {
+    $(id).disabled = series;
+    $(id).closest("label").hidden = series;
+  }
+  $("catalog-arrangement").hidden = seriesRoot;
   $("book-sort").disabled = seriesRoot;
-  for (const id of ["group-by", "stack-by"]) $(id).disabled = series;
   $("sort-direction").disabled = seriesRoot || $("book-sort").value === "list";
   for (const id of ["book-sort", "sort-direction"]) $(id).closest("label").hidden = seriesRoot;
   $("reading-status-hint").hidden = !series;
@@ -830,14 +860,15 @@ function updateReadingStatusControls() {
   const advancedCount = advancedFilter ? countRules(advancedFilter.rules) : 0;
   const count = advancedCount + [libraryQuery, $("reading-list").value, $("publisher").value,
     $("book-rating").value, $("book-status").value !== "all" && !series, $("book-availability").value !== "all"].filter(value => value !== "" && Boolean(value)).length;
-  $("active-filter-count").textContent = count ? `(${count} active filter${count === 1 ? "" : "s"})` : "(No active filters)";
-  $("advanced-filter-summary").textContent = series ? "Advanced filters are unavailable in fixed series discovery views."
-    : advancedCount ? `${advancedCount} advanced rule${advancedCount === 1 ? "" : "s"} applied (${advancedFilter.match === "all" ? "all" : "any"} must match), together with your basic filters.`
+  $("active-filter-count").textContent = count ? `(${count} active filter${count === 1 ? "" : "s"})` : "";
+  $("edit-advanced-filters").closest(".filter-actions").hidden = $("advanced-filter-summary").hidden = series;
+  $("advanced-filter-summary").textContent = advancedCount ? `${advancedCount} advanced rule${advancedCount === 1 ? "" : "s"} applied (${advancedFilter.match === "all" ? "all" : "any"} must match) alongside your search and basic filters. Preview checks the whole Library without those filters.`
     : "No advanced rules applied.";
 }
 
-async function loadLibrary(focusResults = false) {
+async function loadLibrary(focusResults = false, continuationOffset = null) {
   if (!session) return;
+  if ($("management-status").textContent === selectionCleared) $("management-status").textContent = "";
   updateReadingStatusControls();
   rememberCatalogView();
   const generation = ++searchGeneration;
@@ -892,6 +923,17 @@ async function loadLibrary(focusResults = false) {
     const sectionKeys = [];
     for (const section of sections)
       for (let index = section.start; index < section.start + section.count; index++) sectionKeys[index] = section.key;
+    const seriesStacks = grouping && $("stack-by").value === "series";
+    const collisions = new Set();
+    if (seriesStacks) {
+      const first = new Map();
+      result.items.forEach((book, index) => {
+        if (sectionKeys[index] !== sectionKeys[index - 1]) first.clear();
+        const previous = first.get(book.label);
+        if (!previous) first.set(book.label, book);
+        else if (previous.volume !== book.volume) collisions.add(previous).add(book);
+      });
+    }
     const cards = result.items.map((book, index) => {
       const card = textElement("article", "", grouping ? "book-card group-card" : "book-card");
       const title = grouping ? book.label : [book.series, book.number && `#${book.number}`].filter(Boolean).join(" ") || "Unknown series";
@@ -904,7 +946,9 @@ async function loadLibrary(focusResults = false) {
         : `book:${book.id}`;
       if (grouping && book.volume != null)
         cover.dataset.libraryFocus = `volume:${JSON.stringify([itemSection, book.key, book.volume])}`;
-      cover.setAttribute("aria-label", `${grouping ? "View" : "Open"} ${title}`);
+      const volume = collisions.has(book) ? (book.volume == null ? "Volume unknown" : `Vol. ${book.volume}`) : "";
+      const label = volume ? `${title}, ${volume}` : title;
+      cover.setAttribute("aria-label", `${grouping ? "View" : "Open"} ${label}`);
       const image = document.createElement("img");
       image.alt = "";
       image.loading = "lazy";
@@ -931,12 +975,13 @@ async function loadLibrary(focusResults = false) {
           else openDetails(book.id);
           return;
         }
-        openBookGroup(book, cover.dataset.libraryFocus, itemSection);
+        openBookGroup(book, cover.dataset.libraryFocus, itemSection, label);
       });
       card.append(cover, textElement(sections.length ? "h3" : "h2", title));
       if (grouping) {
+        if (volume) card.append(textElement("p", volume, "book-status stack-volume"));
         card.append(textElement("p", `${book.count} ${book.count === 1 ? "book" : "books"}`, "book-status"));
-        if ($("stack-by").value === "series") card.append(seriesProgress(book));
+        if (seriesStacks) card.append(seriesProgress(book, label));
         return card;
       }
       if (book.availability !== "available") card.append(textElement("p", book.availability, "book-availability"));
@@ -1051,7 +1096,12 @@ async function loadLibrary(focusResults = false) {
     if (generation === searchGeneration && hash === location.hash) {
       finishLibraryLoading();
       if (focusResults && !$("library-view").hidden) {
-        const target = $("library-status").textContent ? $("library-status") : $(libraryPages > 1 ? "library-page" : "library-title");
+        const continuation = continuationOffset === null ? null : $("books").querySelectorAll(".book-card:not(.missing-issue) .cover-button")[continuationOffset];
+        const target = $("library-status").textContent ? $("library-status")
+          : focusResults === "group" ? continuation || $("group-label")
+          : libraryPages > 1 ? $("library-page")
+          : groupKey !== null ? $("group-label")
+          : $("books").querySelector("summary, .cover-button") || $("library-title");
         target.focus({ preventScroll: true });
         target.scrollIntoView({ block: "start" });
       }
@@ -1168,7 +1218,8 @@ async function requestScan(action = "status") {
     $("scan-error").hidden = true;
     $("retry-scan-status").hidden = true;
     renderScan();
-    if (["completed", "cancelled", "failed"].includes(result.state) && (previous?.revision !== result.revision || previous?.state !== result.state || action === "start")) {
+    if (["completed", "cancelled", "failed"].includes(result.state) &&
+        (action !== "status" || previous && (previous.revision !== result.revision || previous.state !== result.state))) {
       if (archivePreview) {
         invalidateArchivePreview();
         $("archive-status").textContent = "A library scan finished. Source checks must run again before the next operation.";
@@ -1206,6 +1257,7 @@ async function loadMaintenance() {
   const kind = $("maintenance-kind").value;
   const ignored = kind === "missing-issues" && $("maintenance-ignored").checked;
   $("maintenance-status").textContent = "Loading maintenance records…";
+  $("maintenance-page").parentElement.hidden = true;
   $("previous-maintenance").disabled = true;
   $("next-maintenance").disabled = true;
   $("duplicate-note").hidden = kind !== "duplicates";
@@ -1263,7 +1315,7 @@ async function loadMaintenance() {
             $("maintenance-dialog").close();
             showView("library");
             loadPublishers();
-            await loadLibrary(true);
+            await loadLibrary("group");
           } catch (error) {
             if (epoch === authEpoch) {
               $("maintenance-error").textContent = error.message;
@@ -1318,6 +1370,7 @@ async function loadMaintenance() {
       ? `${result.total} ${kind === "missing-issues" ? ignored ? "ignored issue gaps" : "issue gaps" : "records"}. Showing ${(maintenancePage - 1) * result.pageSize + 1}–${(maintenancePage - 1) * result.pageSize + result.items.length}`
       : kind === "missing-issues" ? ignored ? "No ignored series currently have missing issue gaps." : "No missing issue gaps found. Use Ignored to view hidden series."
       : "No matching records. Scan the libraries to update availability and duplicate detection.";
+    $("maintenance-page").parentElement.hidden = maintenancePages === 1;
     $("maintenance-page").textContent = `Page ${maintenancePage} of ${maintenancePages}`;
     $("previous-maintenance").disabled = maintenancePage <= 1;
     $("next-maintenance").disabled = maintenancePage >= maintenancePages;
@@ -1410,6 +1463,7 @@ function openDuplicateComparison(id) {
   duplicatePage = duplicatePages = 1;
   $("duplicate-table").replaceChildren();
   $("duplicate-hash").textContent = "";
+  $("duplicate-page").parentElement.hidden = true;
   $("duplicate-page").textContent = "Page 1 of 1";
   $("duplicate-dialog").showModal();
   loadDuplicateComparison();
@@ -1469,6 +1523,7 @@ async function loadDuplicateComparison(page = duplicatePage) {
     for (const key of custom) addRow(`Custom: ${key}`, copies.map(({ metadata }) => Object.hasOwn(metadata.custom, key) ? metadata.custom[key] : null));
     $("duplicate-table").replaceChildren(textElement("caption", "Selected copy and up to three other copies; the selected copy stays in the first book column."), heading, body);
     $("duplicate-hash").textContent = `Last-scan SHA-256: ${result.duplicateKey}`;
+    $("duplicate-page").parentElement.hidden = duplicatePages === 1;
     $("duplicate-page").textContent = `Page ${duplicatePage} of ${duplicatePages}`;
     $("duplicate-status").textContent = `${result.total} other copies. Showing ${(duplicatePage - 1) * result.pageSize + 1}–${(duplicatePage - 1) * result.pageSize + result.items.length}. Highlighted cells differ from the selected copy.`;
   } catch (error) {
@@ -1550,12 +1605,26 @@ function pageSelectionFull() {
   return libraryItems.length > 0 && (selectedBooks.size >= 100 || libraryItems.every(book => selectedBooks.has(book.id)));
 }
 
+const selectionCleared = "All selections cleared.";
+const selectionTools = document.querySelector(".selection-tools");
+selectionTools.addEventListener("keydown", event => {
+  if (event.key === "Escape" && selectionTools.open) {
+    selectionTools.open = false;
+    selectionTools.querySelector("summary").focus();
+  }
+});
+selectionTools.addEventListener("focusout", event => {
+  if (event.relatedTarget && !selectionTools.contains(event.relatedTarget) && !event.relatedTarget.closest("dialog")) selectionTools.open = false;
+});
+
 function updateSelection() {
   const count = selectedBooks.size;
+  if (!count) selectionTools.open = false;
+  if (count && $("management-status").textContent === selectionCleared) $("management-status").textContent = "";
   $("process-unsorted").hidden = catalogLocation !== "unsorted" || session?.role !== "admin" || (!count && !$("books").childElementCount);
   document.querySelector(".selection-toolbar").hidden = !count;
   document.querySelector(".selection-toolbar").inert = deletionBusy;
-  $("selection-count").textContent = `${count} of 100 selected`;
+  $("selection-count").textContent = `${count} selected`;
   $("clear-selection").disabled = deletionBusy || !count;
   $("select-page").disabled = deletionBusy || !libraryItems.length;
   $("select-page").textContent = pageSelectionFull() ? "Unselect all" : "Select page";
@@ -1582,7 +1651,8 @@ function updateSelection() {
     checkbox.disabled = deletionBusy;
     const card = checkbox.closest(".book-card");
     const cover = card.querySelector(".cover-button");
-    const action = count ? (checkbox.checked ? "Deselect" : "Select") : "Open";
+    checkbox.tabIndex = count ? -1 : 0;
+    const action = count ? "Select" : "Open";
     cover.setAttribute("aria-label", `${action} ${card.querySelector("h2, h3").textContent}`);
     if (count) cover.setAttribute("aria-pressed", String(checkbox.checked));
     else cover.removeAttribute("aria-pressed");
@@ -1595,7 +1665,7 @@ function clearSelection(announce = false) {
   selectedBooks.clear();
   updateSelection();
   if (announce) {
-    $("management-status").textContent = "All selections cleared.";
+    $("management-status").textContent = selectionCleared;
     $("management-status").focus();
   }
 }
@@ -1719,11 +1789,32 @@ async function saveFolder(remove = false) {
   }
 }
 
+browseNav.querySelector(".reading-list-management").addEventListener("toggle", ({ target }) => {
+  if (!target.open || !browseMenu.open) return;
+  const sidebar = narrowCatalog.matches ? browseNav : browseMenu;
+  const bounds = sidebar.getBoundingClientRect();
+  const actions = target.getBoundingClientRect();
+  sidebar.scrollTop += Math.max(0, Math.min(actions.top - bounds.top, actions.bottom - bounds.bottom));
+});
+
+function showListDialog(dialog) {
+  if (narrowCatalog.matches) {
+    browseMenu.open = false;
+    browseMenu.querySelector("summary").focus();
+  }
+  // A breakpoint change while editing can hide the native return target.
+  dialog.addEventListener("close", () => {
+    if (!$("library-view").hidden && (document.activeElement === document.body || !document.activeElement.checkVisibility()))
+      browseMenu.querySelector(narrowCatalog.matches ? ":scope > summary" : ".reading-list-management > summary").focus();
+  }, { once: true });
+  dialog.showModal();
+}
+
 $("manage-list-folders").addEventListener("click", () => {
   showFolderEditor();
   $("folder-controls").disabled = $("save-folder").disabled = false;
   $("folder-status").textContent = "";
-  $("folder-dialog").showModal();
+  showListDialog($("folder-dialog"));
 });
 $("folder-name").addEventListener("input", () => { folderDirty = true; clearFieldError($("folder-name"), $("folder-status")); });
 $("folder-parent").addEventListener("change", () => { folderDirty = true; });
@@ -2322,12 +2413,14 @@ function metadataChangeRow(name, control, custom = false, value = "", label = na
   const row = textElement("fieldset", "", custom ? "custom-value metadata-change" : "metadata-change");
   const context = custom ? name || `New custom value ${++customValueNumber}` : label;
   row.dataset.label = context;
-  row.append(textElement("legend", context));
+  row.append(textElement("legend", context, "sr-only"));
   const apply = document.createElement("input");
   apply.type = "checkbox";
   apply.className = "apply-change";
   apply.checked = custom && !name;
   row.append(labeledControl(`Apply ${context}`, apply));
+  if (metadataBookIds.length === 1)
+    row.append(textElement("span", value || "(blank)", "metadata-current"));
   if (custom) {
     const key = document.createElement("input");
     key.className = "custom-name";
@@ -2357,7 +2450,12 @@ function metadataChangeRow(name, control, custom = false, value = "", label = na
   const update = () => {
     control.disabled = !apply.checked || action.value === "remove";
     action.disabled = !apply.checked;
-    if (custom) row.querySelector(".custom-name").disabled = !apply.checked;
+    action.parentElement.hidden = control.parentElement.hidden = !apply.checked;
+    if (custom) {
+      const key = row.querySelector(".custom-name");
+      key.disabled = !apply.checked;
+      key.parentElement.hidden = !apply.checked;
+    }
   };
   apply.addEventListener("change", update);
   action.addEventListener("change", update);
@@ -2397,9 +2495,15 @@ function filterMetadataFields() {
     if (hidden && active) $(checkedOnly && !checked ? "metadata-changed-only" : "metadata-field-search").focus();
     row.hidden = hidden;
   }
-  for (const group of $("metadata-controls").querySelectorAll(".metadata-field-group, .custom-values-group")) {
-    const visible = [...group.querySelectorAll(".metadata-change")].some((row) => !row.hidden);
-    group.hidden = group.classList.contains("metadata-field-group") && !visible;
+  for (const group of $("metadata-fields").children) {
+    group.hidden = !group.querySelector(".metadata-change:not([hidden])");
+    if (!group.hidden && (query || checkedOnly)) {
+      if (!group.open) group.dataset.autoOpened = "";
+      group.open = true;
+    } else if (!query && !checkedOnly && group.hasAttribute("data-auto-opened")) {
+      group.open = Boolean(group.querySelector(".apply-change:checked"));
+      delete group.dataset.autoOpened;
+    }
   }
   $("save-metadata").disabled = $("metadata-controls").disabled || !selected.length;
   $("metadata-change-summary").textContent = selected.length ? `${selected.length} checked: ${selected.join(", ")}` : "No fields checked.";
@@ -2446,6 +2550,7 @@ async function loadMetadataReport() {
   if (session?.role !== "admin" || !$("metadata-report-dialog").open) return;
   const generation = ++metadataReportGeneration;
   $("metadata-report-status").textContent = "Checking catalog metadata…";
+  $("metadata-report-page").parentElement.hidden = true;
   $("metadata-report-items").replaceChildren();
   $("previous-metadata-report").disabled = $("next-metadata-report").disabled = true;
   try {
@@ -2458,7 +2563,7 @@ async function loadMetadataReport() {
       const row = textElement("article", "", "maintenance-row");
       row.append(textElement("h3", bookTitle(book)));
       const issues = document.createElement("ul");
-      for (const issue of book.issues) issues.append(textElement("li", `${issue.field}: ${issue.message}; Value: ${issue.value == null ? "(absent)" : issue.value === "" ? "(empty string)" : JSON.stringify(issue.value)}`));
+      for (const issue of book.issues) issues.append(textElement("li", `${issue.field}: ${issue.message} Value: ${issue.value == null ? "(absent)" : issue.value === "" ? "(empty string)" : JSON.stringify(issue.value)}`));
       const actions = textElement("div", "", "actions list-actions");
       const inspect = textElement("button", "Book details");
       inspect.type = "button";
@@ -2477,6 +2582,7 @@ async function loadMetadataReport() {
     $("metadata-report-status").textContent = result.total
       ? `${result.total} affected books. Showing ${(result.page - 1) * result.pageSize + 1}–${(result.page - 1) * result.pageSize + result.items.length}`
       : "No matching metadata issues.";
+    $("metadata-report-page").parentElement.hidden = metadataReportPages === 1;
     $("metadata-report-page").textContent = `Page ${metadataReportPage} of ${metadataReportPages}`;
     $("previous-metadata-report").disabled = metadataReportPage <= 1;
     $("next-metadata-report").disabled = metadataReportPage >= metadataReportPages;
@@ -2666,9 +2772,8 @@ function resetIntake() {
   $("intake-current-cover").replaceChildren();
   $("intake-form").reset();
   invalidateIntakePreview();
-  for (const id of ["intake-source", "intake-outcome", "intake-status", "intake-scope"]) $(id).textContent = "";
-  $("intake-series-label").textContent = "Series name or provider series URL (required)";
-  $("intake-series-help").textContent = "";
+  for (const id of ["intake-book", "intake-source", "intake-outcome", "intake-status", "intake-scope"]) $(id).textContent = "";
+  for (const details of $("intake-dialog").querySelectorAll("details")) details.open = false;
   updateIntakeControls();
 }
 
@@ -2694,6 +2799,22 @@ function showIntakePreview(preview) {
   $("intake-status").textContent = "Nothing has been saved. Review the proposed changes, then confirm or cancel.";
 }
 
+function updateIntakeActions() {
+  const score = $("intake-auto-score");
+  const destination = $("intake-root").selectedOptions[0]?.textContent;
+  const automatic = score.value !== "" && score.validity.valid && (intake?.metadataOnly || !!destination);
+  const action = !automatic ? "Find matches" : intake.metadataOnly ? "Match & save automatically" : "Match & process automatically";
+  for (const provider of ["comicvine", "metron"])
+    $(`intake-match-${provider}`).textContent = `${metadataProviderName(provider)}: ${action}`;
+  const help = !intake?.metadataOnly && !destination ? "No destination selected. Matching is search only."
+    : !score.validity.valid ? "Enter a whole number from 0 to 100 or leave blank."
+    : !automatic ? "Leave blank to review matches before accepting."
+    : `At ${score.valueAsNumber}/100 or higher, the top match ${intake.metadataOnly
+      ? "updates catalog metadata immediately. The file is unchanged."
+      : `saves metadata and moves the comicbook to ${destination} without confirmation. The verified move removes the source and cannot be undone.`}`;
+  if ($("intake-auto-help").textContent !== help) $("intake-auto-help").textContent = help;
+}
+
 function updateIntakeControls() {
   const row = intake?.row;
   const busy = !!intake?.busy;
@@ -2707,6 +2828,7 @@ function updateIntakeControls() {
   const processing = row?.processing;
   const blocked = !intake?.metadataOnly && (intake?.historyOnly || !processing || processing.state === "pending" || row.completed || processing.canRecover);
   $("intake-hints").disabled = busy || !row?.hints || blocked;
+  updateIntakeActions();
   for (const provider of ["comicvine", "metron"])
     $(`intake-match-${provider}`).disabled = $("intake-hints").disabled
       || !intake?.providers?.some((entry) => entry.provider === provider && entry.configured);
@@ -2722,9 +2844,13 @@ function updateIntakeControls() {
   $("intake-recover").disabled = busy;
   $("intake-outcome").textContent = row?.outcome || "Processing status has not been checked. Refresh status before proceeding.";
   for (const option of $("intake-queue").options) {
-    const item = intake?.rows.find((entry) => entry.id === option.value);
-    if (item) option.textContent = `${item.source || item.title} — ${item.processing?.state === "none" || item.processing?.state === "completed" && !item.completed ? "needs review" : item.processing?.state || "status unknown"}`;
+    const item = intake.rows[option.index];
+    option.textContent = `${item.title} — ${item.processing?.state === "none" || item.processing?.state === "completed" && !item.completed ? "needs review" : item.processing?.state || "status unknown"}`;
   }
+  const destination = $("intake-root").selectedOptions[0]?.textContent;
+  for (const notice of $("intake-candidates").querySelectorAll(".intake-effect"))
+    notice.textContent = intake.metadataOnly ? "Accept saves catalog metadata immediately. The file stays unchanged."
+      : destination ? `Accept saves metadata and moves the comicbook to ${destination}. This removes the source after verification and cannot be undone.` : "No destination available.";
   for (const button of $("intake-candidates").querySelectorAll("button"))
     button.disabled = busy || blocked || !intake?.providers?.some((entry) => entry.provider === button.dataset.provider && entry.configured)
       || !intake?.metadataOnly && !$("intake-root").value;
@@ -2735,7 +2861,7 @@ function setIntakeProcessing(row, result) {
   row.processing = result;
   row.completed = result.state === "completed" && result.revision !== row.initialRevision;
   if (intake?.replacement) $("intake-history").hidden = result.state === "none";
-  row.outcome = result.state === "none" ? intake?.historyOnly ? "No recorded processing operation." : "Not processed. Accept a candidate to save metadata and organize the comicbook."
+  row.outcome = result.state === "none" ? intake?.historyOnly ? "No recorded processing operation." : "Not processed."
     : [result.message, result.destination ? `Destination: ${result.destination}` : "",
       result.state === "completed" ? result.converted ? "Converted to CBZ; original source removed after verification." : "Comicbook format preserved." : "",
       result.canRecover ? "Use Recover interrupted processing to finish committed cleanup or roll back uncommitted changes safely." : ""].filter(Boolean).join("\n");
@@ -2896,10 +3022,14 @@ function renderIntakeCandidates() {
     details.append(textElement("h3", `${candidate.series} #${candidate.number} — ${candidate.title || "Untitled"}`),
       textElement("p", `${candidate.publisher || "Unknown publisher"}, Run ${candidate.startYear || "unknown"}, Cover ${candidate.coverDate || "unknown"}`),
       textElement("p", `Rank score ${candidate.score}/100`));
-    const accept = textElement("button", "Accept", "success");
+    const notice = textElement("p", "", "intake-effect");
+    notice.id = `intake-effect-${$("intake-candidates").childElementCount}`;
+    details.append(notice);
+    const accept = textElement("button", intake.metadataOnly ? "Accept" : "Accept & process", "success");
+    accept.setAttribute("aria-describedby", notice.id);
     accept.type = "button";
     accept.dataset.provider = candidate.provider;
-    accept.setAttribute("aria-label", `${accept.textContent}: ${candidate.series} #${candidate.number}, run ${candidate.startYear || "unknown"}`);
+    accept.setAttribute("aria-label", `${accept.textContent}: ${candidate.series} #${candidate.number}, run ${candidate.startYear || "unknown"}, score ${candidate.score}/100`);
     accept.addEventListener("click", () => {
       if (accept.disabled) return;
       if (intake.metadataOnly) { acceptMatchedMetadata(candidate); return; }
@@ -2945,6 +3075,7 @@ async function showIntakeRow() {
     row.processing = null;
     row.outcome = "";
   }
+  $("intake-book").textContent = row.title;
   $("intake-source").textContent = row.source || row.title;
   const cover = $("intake-current-cover");
   const image = document.createElement("img");
@@ -2988,19 +3119,18 @@ async function showIntakeRow() {
         status.providers.some((entry) => entry.provider === id && typeof entry.configured === "boolean")))
         throw new Error("The server returned invalid metadata provider status");
       state.providers = status.providers;
-      $("intake-series-help").textContent = "Choose a provider below. For an exact run, paste https://comicvine.gamespot.com/series-name/4050-{id}/ or https://metron.cloud/series/{id}/ and use its matching button.";
     }
     if (!row.hints) {
       const hints = await api(`/api/books/${encodeURIComponent(row.id)}/${state.metadataOnly ? "metadata-matches" : "intake"}`, options);
       if (!current()) return;
       row.hints = hints.hints;
       row.source = hints.source;
+      if (row.hints.series) row.title = bookTitle(row.hints);
+      $("intake-book").textContent = row.title;
       $("intake-source").textContent = row.source;
       for (const name of ["series", "number", "year", "volume", "publisher"]) $(`intake-${name}`).value = row.hints[name] ?? "";
     }
-    $("intake-status").textContent = state.metadataOnly ? "Check the hints, then match and choose a candidate."
-      : $("intake-root").options.length
-      ? "Check the hints and destination, then match. Scores rank suggestions; they are not approval."
+    $("intake-status").textContent = state.metadataOnly || $("intake-root").options.length ? ""
       : "No destination is configured. Configure a writable Library or Archived path in Server settings before accepting.";
     const unavailable = state.providers.filter((provider) => !provider.configured).map((provider) => metadataProviderName(provider.provider));
     if (unavailable.length) $("intake-status").textContent += ` ${unavailable.join(" and ")} not configured. Save the missing credentials in Server settings and restart to enable matching.`;
@@ -3013,15 +3143,13 @@ function openIntake(rows, scope, mode = "process") {
   resetIntake();
   intake = { epoch: authEpoch, hash: location.hash, rows, row: null, busy: false, historyOnly, replacement, metadataOnly, details: detailGeneration };
   $("intake-title").textContent = metadataOnly ? "Find metadata" : replacement ? "Convert to CBZ" : historyOnly ? "Processing status" : "Process comicbooks";
-  $("intake-auto-help").textContent = "Leave blank to choose manually. At or above this score, Match accepts the first ranked result and "
-    + (metadataOnly ? "saves its catalog metadata without another prompt." : "processes the comicbook in the selected destination without another prompt. This cannot be undone.");
   $("cbz-replacement").hidden = !replacement;
   $("intake-queue").hidden = document.querySelector('label[for="intake-queue"]').hidden = replacement || metadataOnly;
   for (const id of ["intake-form", "intake-candidates"]) $(id).hidden = historyOnly;
   $("intake-root").hidden = document.querySelector('label[for="intake-root"]').hidden = historyOnly || metadataOnly;
   $("intake-outcome").hidden = metadataOnly;
   $("intake-refresh").textContent = metadataOnly ? "Refresh hints" : "Refresh processing status";
-  $("intake-scope").textContent = scope + (historyOnly || metadataOnly ? "" : " Accept saves metadata and organizes the comicbook in the selected destination. Processing removes the source after verified success and cannot be undone.");
+  $("intake-scope").textContent = scope + (historyOnly || metadataOnly ? "" : " Processing saves metadata and removes the source after verification. This cannot be undone.");
   $("intake-queue").replaceChildren(...rows.map((row) => new Option(row.title, row.id)));
   $("intake-dialog").showModal();
   showIntakeRow();
@@ -3084,9 +3212,16 @@ for (const trigger of ["process-unsorted", "process-selected"]) $(trigger).addEv
     $("library-status").focus();
     return;
   }
-  openIntake(ids.map((id) => ({ id, title: bookTitle(libraryItems.find((book) => book.id === id) || { title: id }) })), selected
-    ? `${ids.length} selected comicbook(s), across library pages. Processing status is checked even when a scan marks a source unavailable.`
-    : `No selection: ${ids.length} comicbook(s) on the current page only (page ${libraryPage}); not the entire Unsorted intake.`);
+  const rows = ids.map((id, index) => {
+    const book = libraryItems.find(item => item.id === id);
+    const title = book?.series ? bookTitle({ series: book.series, number: book.number })
+      : book ? bookTitle(book) : `Selected comicbook ${index + 1}`;
+    return { id, title };
+  });
+  const noun = ids.length === 1 ? "comicbook" : "comicbooks";
+  openIntake(rows, selected
+    ? `${ids.length} selected ${noun} across library pages. Status is checked even for unavailable sources.`
+    : `No selection: ${ids.length} ${noun} on the current page only (page ${libraryPage}).`);
 });
 $("intake-queue").addEventListener("change", showIntakeRow);
 $("intake-refresh").addEventListener("click", () => {
@@ -3095,7 +3230,7 @@ $("intake-refresh").addEventListener("click", () => {
 });
 $("intake-root").addEventListener("change", () => {
   cancelIntakeRequest();
-  $("intake-status").textContent = "Destination changed. Accept a candidate to process it in the selected destination.";
+  $("intake-status").textContent = "Destination changed.";
 });
 $("intake-recover").addEventListener("click", () => {
   if (!intake?.row?.processing?.canRecover) return;
@@ -3117,7 +3252,7 @@ $("intake-cancel").addEventListener("click", () => {
   ($("intake-form").querySelector('button[type="submit"]:not(:disabled)') || $("intake-refresh")).focus();
 });
 $("intake-hints").addEventListener("input", (event) => {
-  if (event.target.id === "intake-auto-score") return;
+  if (event.target.id === "intake-auto-score") return updateIntakeActions();
   const row = intake?.row;
   if (!row) return;
   invalidateIntakePreview();
@@ -3146,7 +3281,7 @@ $("intake-form").addEventListener("submit", async (event) => {
     const top = row.candidates[0];
     if (top?.provider === provider && Number.isInteger(top.score) && top.score >= threshold)
       autoAccept = $("intake-candidates").querySelector("button");
-    $("intake-status").textContent = [result.candidates.length ? `${result.candidates.length} ${metadataProviderName(provider)} candidate(s). Compare the run and issue.`
+    $("intake-status").textContent = [result.candidates.length ? `${result.candidates.length} ${metadataProviderName(provider)} ${result.candidates.length === 1 ? "candidate" : "candidates"}. Compare the run and issue.`
       : "No candidates. Edit the hints and retry.", ...(result.warnings || [])].join("\n");
   });
   if (autoAccept?.isConnected && intakeCurrent(intake)) autoAccept.click();
@@ -3169,7 +3304,7 @@ for (const id of ["details-dialog", "organization-dialog", "file-operation-dialo
 $("find-metadata").addEventListener("click", () => {
   if (session?.role !== "admin" || !detailBook || !$("details-dialog").open || intake) return;
   openIntake([{ id: detailBook.id, title: bookTitle(detailBook) }],
-    "Accept metadata updates the catalog only. It does not write, convert or move the comicbook.", "metadata");
+    "Accepting a match updates only the catalog. The comicbook file stays unchanged.", "metadata");
 });
 
 function leaveMetadata() {
@@ -3219,6 +3354,11 @@ $("metadata-back").addEventListener("click", () => {
   location.hash = metadataPage?.origin.hash || (catalogLocation === "unsorted" ? "#unsorted" : "#library");
 });
 
+function setMetadataTitle(title) {
+  $("metadata-title").textContent = `Edit metadata: ${title}`;
+  document.title = `${$("metadata-title").textContent} — Panel Haven`;
+}
+
 async function loadMetadataEditor(ids, bulk = false) {
   const epoch = authEpoch;
   const generation = ++metadataGeneration;
@@ -3226,7 +3366,8 @@ async function loadMetadataEditor(ids, bulk = false) {
   metadataBulk = bulk;
   metadataDirty = metadataBusy = false;
   invalidateMetadataPreview();
-  $("save-metadata").textContent = bulk ? "Preview checked changes" : "Save checked changes";
+  $("save-metadata").textContent = bulk ? "Preview" : "Save";
+  $("save-metadata").setAttribute("aria-label", `${$("save-metadata").textContent} checked changes`);
   $("apply-metadata").hidden = !bulk;
   $("metadata-title").textContent = ids.length === 1 ? "Edit book metadata" : `Edit metadata for ${ids.length} books`;
   $("metadata-status").textContent = "Loading metadata…";
@@ -3243,6 +3384,12 @@ async function loadMetadataEditor(ids, bulk = false) {
   try {
     const [schema, metadata] = await Promise.all([loadMetadataSchema(), ids.length === 1 ? api(`/api/books/${encodeURIComponent(ids[0])}/metadata`) : Promise.resolve({ fields: {}, custom: {} })]);
     if (epoch !== authEpoch || generation !== metadataGeneration || $("metadata-view").hidden) return;
+    if (ids.length === 1) {
+      const book = detailBook?.id === ids[0] ? detailBook : libraryItems.find(item => item.id === ids[0]);
+      const { Title: name, Series: series, Number: number } = metadata.fields;
+      const title = name?.trim() || book?.title || (series || number ? bookTitle({ series, number }) : ids[0]);
+      setMetadataTitle(title);
+    }
     const groups = [
       ["Common fields", ["Title", "Series", "Number", "Year", "Publisher", "Summary"]],
       ["Series and issue", ["Count", "Volume", "AlternateSeries", "AlternateNumber", "AlternateCount", "StoryArc", "SeriesGroup"]],
@@ -3250,10 +3397,12 @@ async function loadMetadataEditor(ids, bulk = false) {
       ["Publication and format", ["Month", "Day", "Imprint", "Web", "PageCount", "LanguageISO", "Format", "AgeRating", "BlackAndWhite", "Manga", "PreferredFrontCover"]],
       ["Story and classification", ["Genre", "Characters", "Teams", "MainCharacterOrTeam", "Locations", "Tags"]],
       ["Notes and ratings", []]
-    ].map(([title, names]) => {
-      const section = textElement("section", "", "metadata-field-group");
-      section.append(textElement("h2", title));
-      $("metadata-fields").append(section);
+    ].map(([title, names], index) => {
+      const group = document.createElement("details");
+      group.open = index === 0;
+      const section = textElement("div", "", "metadata-field-group");
+      group.append(textElement("summary", title), section);
+      $("metadata-fields").append(group);
       return { names, section };
     });
     for (const field of schema) {
@@ -3289,9 +3438,6 @@ function collectMetadataChanges() {
       ? "Custom names cannot be blank, contain control characters, or contain &#61; or &#44;."
       : Object.hasOwn(values, name) ? `Custom value “${name}” is selected more than once.` : "";
     if (error) {
-      row.hidden = false;
-      const group = row.closest(".metadata-field-group, .custom-values-group");
-      if (group) group.hidden = false;
       const input = row.querySelector(".custom-name");
       input.setCustomValidity(error);
       input.reportValidity();
@@ -4170,7 +4316,7 @@ function addListRule(rule = { field: "Series", operator: "contains", value: "" }
   };
   field.addEventListener("change", () => update());
   operator.addEventListener("change", updateValue);
-  const remove = textElement("button", "Remove rule", "danger");
+  const remove = textElement("button", "Remove rule", "quiet");
   remove.type = "button";
   remove.addEventListener("click", () => {
     row.remove();
@@ -4213,7 +4359,7 @@ function addListGroup(group = { match: "all", rules: [{ field: "Series", operato
   addGroup.type = "button";
   addGroup.dataset.addGroup = String(depth);
   addGroup.addEventListener("click", () => { listDirty = true; addListGroup(undefined, children, depth + 1); });
-  const remove = textElement("button", "Remove group", "danger");
+  const remove = textElement("button", "Remove group", "quiet");
   remove.type = "button";
   remove.addEventListener("click", () => {
     section.remove();
@@ -4272,6 +4418,8 @@ function setListEditorMode(mode) {
   $("list-kind").closest("label").hidden = mode !== "list";
   $("list-kind").disabled = mode !== "list" || Boolean(listEditingId);
   $("filter-save-help").hidden = mode !== "filter-save";
+  $("list-apply-help").hidden = !filter;
+  $("list-save-help").hidden = filter;
   $("save-filter-list").hidden = !filter;
   $("back-to-filter").hidden = mode !== "filter-save";
   $("save-list").textContent = filter ? "Apply filters" : mode === "filter-save" ? "Save advanced rules" : "Save list";
@@ -4284,7 +4432,8 @@ function invalidateListPreview() {
   listPreviewKey = null;
   listPreviewPage = listPreviewPages = 1;
   $("list-preview-items").replaceChildren();
-  $("list-preview-status").textContent = "Preview the current rules before saving. No list is saved by previewing.";
+  $("list-preview-status").textContent = "";
+  $("list-preview-page").parentElement.hidden = true;
   $("list-preview-page").textContent = "Page 1 of 1";
   $("previous-list-preview").disabled = $("next-list-preview").disabled = true;
   $("preview-list").disabled = false;
@@ -4318,10 +4467,11 @@ async function previewList(page = 1) {
         textElement("p", `${book.pageCount} pages, ${book.availability}`), details);
       return row;
     }));
+    $("list-preview-page").parentElement.hidden = listPreviewPages === 1;
     $("list-preview-page").textContent = `Page ${listPreviewPage} of ${listPreviewPages}`;
     $("list-preview-status").textContent = result.total
-      ? `${result.total} matching books. Showing ${(result.page - 1) * result.pageSize + 1}–${(result.page - 1) * result.pageSize + result.items.length}. Preview only; matches remain live.`
-      : "0 matching books. These rules are valid; you can save this empty smart list.";
+      ? `${result.total} matching books in Library. Showing ${(result.page - 1) * result.pageSize + 1}–${(result.page - 1) * result.pageSize + result.items.length}.`
+      : "0 matching books in Library. These rules are valid.";
   } catch (error) {
     if (epoch === authEpoch && generation === listPreviewGeneration) {
       listPreviewKey = null;
@@ -4362,7 +4512,9 @@ function showListEditor(list = null, mode = "list") {
   $("list-status").textContent = "";
   setListEditorMode(mode);
   invalidateListPreview();
-  $("list-dialog").showModal();
+  $("list-rule-help").open = false;
+  if (mode === "list") showListDialog($("list-dialog"));
+  else $("list-dialog").showModal();
   $("retry-list-rules").onclick = () => loadListRuleFields(list?.rules ?? []);
   loadListRuleFields(list?.rules ?? []);
 }
@@ -4588,8 +4740,6 @@ $("add-custom-value").addEventListener("click", () => {
   $("metadata-field-search").value = "";
   addCustomValue();
   const row = $("custom-values").lastElementChild;
-  const group = row.closest(".custom-values-group");
-  if (group) group.hidden = false;
   metadataChanged();
   row.querySelector(".custom-name").focus();
 });
@@ -4598,9 +4748,12 @@ $("metadata-changed-only").addEventListener("change", filterMetadataFields);
 $("metadata-form").addEventListener("invalid", (event) => {
   const row = event.target.closest(".metadata-change");
   if (!row) return;
-  row.hidden = false;
-  const group = row.closest(".metadata-field-group, .custom-values-group");
-  if (group) group.hidden = false;
+  if (row.hidden) {
+    $("metadata-field-search").value = "";
+    filterMetadataFields();
+  }
+  const group = row.closest("details");
+  if (group) group.open = true;
 }, true);
 $("metadata-controls").addEventListener("input", metadataChanged);
 $("metadata-controls").addEventListener("change", metadataChanged);
@@ -4668,7 +4821,15 @@ $("metadata-form").addEventListener("submit", async (event) => {
     if ($("maintenance-dialog").open) loadMaintenance();
     if ($("metadata-report-dialog").open) loadMetadataReport();
     if (generation !== metadataGeneration) return;
-    for (const checkbox of $("metadata-controls").querySelectorAll(".apply-change")) {
+    if (ids.length === 1 && Object.hasOwn(changes.fields, "Title"))
+      setMetadataTitle(changes.fields.Title?.trim() || ids[0]);
+    for (const checkbox of $("metadata-controls").querySelectorAll(".apply-change:checked")) {
+      const row = checkbox.closest(".metadata-change");
+      const current = row.querySelector(".metadata-current");
+      if (current) {
+        const value = row.dataset.field ? changes.fields[row.dataset.field] : changes.custom[row.querySelector(".custom-name").value];
+        current.textContent = value || "(blank)";
+      }
       checkbox.checked = false;
       checkbox.dispatchEvent(new Event("change"));
     }
@@ -4686,8 +4847,8 @@ $("metadata-form").addEventListener("submit", async (event) => {
     if (epoch === authEpoch && generation === metadataGeneration) {
       const uncertain = submitted && !saved && (!error.status || error.status >= 500);
       if (error.status === 409 || uncertain) invalidateMetadataPreview();
-      focus = $("metadata-status");
-      focus.textContent = saved ? `Metadata was saved, but the view could not refresh: ${error.message} Reopen metadata to inspect the saved values.`
+      focus = $("metadata-controls").querySelector(".custom-name:invalid") || $("metadata-status");
+      $("metadata-status").textContent = saved ? `Metadata was saved, but the view could not refresh: ${error.message} Reopen metadata to inspect the saved values.`
         : uncertain ? `Metadata save outcome unknown: ${error.message} Changes may have been saved. No automatic retry was made. Your draft is retained; copy it, then reopen metadata to inspect the saved values before submitting again.`
         : `Metadata ${submitted ? "save rejected" : "not saved"}: ${error.message} Your draft is retained.${error.status === 409 && metadataBulk ? " Preview again before applying." : " Review the message and your entries before submitting again."}`;
     }
@@ -4880,8 +5041,8 @@ function queueProgress(record) {
   const epoch = authEpoch;
   unsavedProgress = record;
   $("save-status").textContent = "Saving progress…";
-  if (document.activeElement === $("retry-save")) $("page-stage").focus({ preventScroll: true });
-  $("retry-save").hidden = true;
+  if (document.activeElement === $("retry-save") || document.activeElement === $("leave-unsaved")) $("page-stage").focus({ preventScroll: true });
+  $("retry-save").hidden = $("leave-unsaved").hidden = true;
   // ponytail: one promise queue preserves write order; no background sync or storage layer.
   progressQueue = progressQueue.then(async () => {
     if (epoch !== authEpoch) return;
@@ -4893,12 +5054,11 @@ function queueProgress(record) {
       if (unsavedProgress === record) {
         unsavedProgress = null;
         $("save-status").textContent = "";
-        $("retry-save").hidden = true;
       }
     } catch (error) {
-      if (epoch !== authEpoch) return;
+      if (epoch !== authEpoch || unsavedProgress !== record) return;
       $("save-status").textContent = "Progress not saved";
-      $("retry-save").hidden = false;
+      $("retry-save").hidden = $("leave-unsaved").hidden = false;
       showError(error);
     }
   });
@@ -4906,7 +5066,7 @@ function queueProgress(record) {
 
 async function flushProgress() {
   await progressQueue;
-  if (unsavedProgress) throw new Error("Your reading progress could not be saved. Retry save before leaving the reader.");
+  if (unsavedProgress) throw new Error("Your reading progress could not be saved. Retry before leaving, or choose Leave without saving progress.");
 }
 
 async function loadReaderPreferences() {
@@ -4980,7 +5140,10 @@ function renderBookmarks() {
       const jump = textElement("button", `${bookmark.name} — ${pageLabel(bookmark.page)}`);
       jump.type = "button";
       jump.dataset.page = String(bookmark.page);
-      jump.addEventListener("click", () => showPage(bookmark.page));
+      jump.addEventListener("click", () => {
+        showPage(bookmark.page);
+        $("page-stage").focus({ preventScroll: true });
+      });
       item.append(jump);
       if (personal) {
         const remove = textElement("button", "Delete", "danger");
@@ -5068,6 +5231,7 @@ function spreadResolved() {
 function updatePageControls() {
   const unavailable = leavingReader || !currentBook || !readerPreferences;
   $("reader-details").disabled = unavailable;
+  $("retry-save").disabled = $("leave-unsaved").disabled = $("retry-preferences").disabled = unavailable;
   const empty = !activePages.length;
   const resolving = !unavailable && !empty && readerPreferences.mode === "spread" && !spreadResolved();
   const first = readerPreferences?.mode === "continuous" ? currentPage : displayedPages[0] ?? currentPage;
@@ -5082,7 +5246,7 @@ function updatePageControls() {
   $("next-page").disabled = unavailable || empty || resolving ||
     (atEnd && (nextIssue.state === "loading" || (nextIssue.state === "ready" && !nextIssue.id)));
   $("next-page").setAttribute("aria-label", nextLabel);
-  $("next-page").textContent = atEnd ? nextLabel : "Next";
+  $("next-page").firstElementChild.textContent = atEnd ? nextLabel : "Next";
   $("next-page").dataset.direction = atEnd && nextLabel !== "Next issue" ? "none" : readerPreferences?.rtl ? "left" : "right";
   for (const element of document.querySelectorAll(".display-controls input, .display-controls select, .display-controls button, #page-form input, #page-form button, #skip-types input, #skip-types button, #personal-bookmarks button, #embedded-bookmarks button")) element.disabled = unavailable;
   $("bookmark-name").disabled = unavailable || empty || bookmarkBusy || Boolean(unsavedBookmark);
@@ -5245,7 +5409,7 @@ function renderReader(anchor = { page: currentPage, offset: 0, x: readerPreferen
   displayedPages = [];
   applyReaderControls();
   $("page-status").hidden = Boolean(activePages.length);
-  $("page-status").textContent = "All pages are skipped. Choose Show all page types, change the skip checkboxes, or jump to a page or bookmark to reveal it.";
+  $("page-status").textContent = "All pages are skipped. Open Display → Skip page types to show them, or jump to a page or bookmark.";
   $("skip-status").hidden = revealedPage === null;
   $("skip-status").textContent = revealedPage === null ? "" : `Physical page ${revealedPage + 1} is temporarily revealed despite its skipped type. Previous/Next still follow your skip filters.`;
   if (!activePages.length) {
@@ -5476,24 +5640,28 @@ function turnPage(direction) {
   }
 }
 
-async function leaveReader() {
+async function leaveReader(discardProgress = false) {
   if (!currentBook) return;
   const epoch = authEpoch;
-  recordVisibleProgress();
+  if (!discardProgress) recordVisibleProgress();
   leavingReader = true;
   clearTimeout(settleTimer);
   updatePageControls();
   try {
-    await flushProgress();
+    if (!discardProgress) await flushProgress();
     await preferenceQueue;
     await bookmarkQueue;
     if (epoch !== authEpoch) return;
     if (unsavedPreferences) throw new Error("Your reader preferences could not be saved. Retry preference save before leaving the reader.");
     if (unsavedBookmark) throw new Error("Your bookmark change could not be saved. Retry bookmark save before leaving the reader.");
-    if (bookmarkDirty && !confirm("Discard the unsubmitted bookmark name?"))
-      throw new Error("Bookmark name kept. Save or discard it before leaving the reader.");
+    if (bookmarkDirty && (discardProgress || !confirm("Discard the unsubmitted bookmark name?")))
+      throw new Error("Bookmark name kept. Save or discard it in Bookmarks before leaving the reader.");
+    if (discardProgress && !confirm("Leave without saving reading progress? You may lose your latest reading position and completion status.")) return;
     if (document.fullscreenElement === $("reader-view")) await document.exitFullscreen();
-    if (epoch === authEpoch) clearReader();
+    if (epoch === authEpoch) {
+      if (discardProgress) unsavedProgress = null;
+      clearReader();
+    }
   } finally {
     if (epoch === authEpoch) {
       leavingReader = false;
@@ -6230,15 +6398,31 @@ $("retry-preferences").addEventListener("click", () => {
   clearError();
   queuePreferences();
 });
-$("retry-save").addEventListener("click", async () => {
-  if (!unsavedProgress) return;
+$("retry-save").addEventListener("click", () => {
+  if (!unsavedProgress || leavingReader) return;
   clearError();
   queueProgress(unsavedProgress);
-  await progressQueue;
+});
+$("leave-unsaved").addEventListener("click", async () => {
+  if (!unsavedProgress || leavingReader || $("leave-unsaved").hidden) return;
+  const epoch = authEpoch;
+  const hash = location.hash;
+  try {
+    await (routeQueue = leaveReader(true));
+    if (epoch === authEpoch && !currentBook && hash === location.hash) $("close-reader").click();
+  } catch (error) {
+    if (epoch === authEpoch) showError(error);
+  } finally {
+    if (epoch === authEpoch && currentBook) $("leave-unsaved").focus();
+  }
 });
 $("page-stage").addEventListener("keydown", (event) => {
   if (!currentBook || leavingReader || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest("button, a, input, textarea, select, summary, [contenteditable], dialog")) return;
-  if (readerPreferences.mode !== "continuous" && (event.key === "PageDown" || event.key === "PageUp")) {
+  if (event.key === "Escape" && readerControls.getAttribute("aria-expanded") === "false") {
+    event.preventDefault();
+    showReaderControls(true);
+    readerControls.focus();
+  } else if (readerPreferences.mode !== "continuous" && (event.key === "PageDown" || event.key === "PageUp")) {
     event.preventDefault();
     turnPage(event.key === "PageDown" ? 1 : -1);
   } else if (readerPreferences.mode !== "continuous" && readerPreferences.zoom === 100 && (window.visualViewport?.scale ?? 1) <= 1.01 && ["ArrowLeft", "ArrowRight"].includes(event.key)) {

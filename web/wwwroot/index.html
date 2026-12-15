@@ -105,29 +105,27 @@
     <section id="library-view" aria-labelledby="library-title" hidden>
       <h1 id="library-title" class="sr-only" tabindex="-1">Your library</h1>
       <div class="library-controls">
-      <details id="catalog-arrangement" class="compact-disclosure" open><summary>Browse &amp; arrange</summary>
-      <div class="catalog-browse">
+      <div id="catalog-arrangement" class="catalog-browse">
       <div class="library-filters">
         <label>Group by<select id="group-by" title="Divide results into labeled sections"><option value="none">None</option><option value="series">Series</option><option value="publisher" selected>Publisher</option><option value="folder">Folder</option></select></label>
         <label>Stack by<select id="stack-by" title="Combine matching comicbooks into cover stacks"><option value="none">None</option><option value="series" selected>Series</option><option value="publisher">Publisher</option><option value="folder">Folder</option></select></label>
         <label>Sort by<select id="book-sort"><option value="series">Series</option><option value="title">Title</option><option value="number" selected>Number</option><option value="publisher">Publisher</option><option value="pageCount">Page count</option><option value="personalRating">My rating</option><option value="list">List order</option></select></label>
+        <label>Direction<select id="sort-direction"><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
       </div>
       </div>
-      </details>
-      <p id="reading-status-hint" class="muted" hidden>Series discovery uses fixed criteria and order instead of your browsing filters. <button id="return-to-browse" type="button" class="quiet" hidden>Return to previous browse view</button></p>
+      <p id="reading-status-hint" class="muted" hidden>Series use fixed criteria. <button id="return-to-browse" type="button" class="quiet" hidden>Return to previous browse view</button></p>
       <div class="catalog-tools">
         <form id="search-form" class="search-bar" role="search">
           <label class="catalog-search-field">
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
             <span class="sr-only">Search comicbooks in this area</span>
-            <input id="search" name="q" type="search" placeholder="Search comicbooks">
+            <input id="search" name="q" type="search" placeholder="Search comics">
           </label>
           <button type="submit">Search</button><button id="clear-search" type="button" class="quiet">Clear</button><button id="refresh-library" type="button" class="quiet">Refresh</button>
         </form>
-      <details id="advanced-filters" class="compact-disclosure"><summary>Filters &amp; display <span id="active-filter-count">(No active filters)</span></summary><div class="library-filters">
+      <details id="advanced-filters" class="compact-disclosure"><summary>Filters &amp; display <span id="active-filter-count"></span></summary><div class="library-filters">
         <label>Reading list<select id="reading-list"><option value="">All books</option></select></label>
         <label>Reading status<select id="book-status"><option value="all">All books</option><option value="unread">Unread</option><option value="in-progress">In progress</option><option value="completed">Completed</option><option value="on-deck" data-series-view>Next issue</option><option value="recently-updated" data-series-view>Recently updated series</option><option value="newly-added" data-series-view>Newly added series</option></select></label>
-        <label>Direction<select id="sort-direction"><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
         <label>My rating<select id="book-rating"><option value="">All ratings</option><option value="0">0 (Unrated)</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select></label>
         <label>Availability<select id="book-availability"><option value="all">All availability</option><option value="available">Available</option><option value="missing">Missing</option><option value="unavailable">Unavailable</option></select></label>
         <label>Publisher<select id="publisher"><option value="">All publishers</option></select></label>
@@ -135,34 +133,36 @@
       </div><div class="actions filter-actions"><button id="edit-advanced-filters" type="button" aria-haspopup="dialog">Advanced filters…</button><button id="clear-filters" type="button" class="quiet">Clear filters</button></div><p id="advanced-filter-summary" class="muted" role="status">No advanced rules applied.</p></details>
       <button id="process-unsorted" type="button" class="primary" hidden>Process Unsorted…</button>
       <nav class="library-pagination catalog-pagination" aria-label="Library pages">
-        <div id="group-navigation" hidden><button id="back-to-groups" type="button" class="primary reader-arrow">Back to stacks</button><span id="group-label"></span><button id="add-series-to-list" type="button" aria-haspopup="dialog" hidden>Add series to list…</button></div>
+        <div id="group-navigation" hidden><button id="back-to-groups" type="button" class="primary reader-arrow">Back to stacks</button><h2 id="group-label" tabindex="-1"></h2><button id="add-series-to-list" type="button" aria-haspopup="dialog" hidden>Add series to list…</button></div>
         <div class="library-pagination" hidden><button id="previous-books" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page" role="status" tabindex="-1">Page 1 of 1</span><button id="next-books" type="button" aria-label="Next library page" disabled>Next</button></div>
       </nav>
-      </div>
-      <div class="selection-toolbar" role="group" aria-label="Selected books" hidden>
-        <p class="selection-hint">Selection mode: covers select or deselect comicbooks. Clear selection to read; Details remains available.</p>
-        <div class="selection-primary">
-          <button id="select-page" type="button">Select page</button>
-          <span id="selection-count" role="status">0 of 100 selected</span><button id="clear-selection" type="button" disabled>Clear selection</button>
-        </div>
-        <div class="selection-mark" role="group" aria-labelledby="mark-selected-label">
-          <span id="mark-selected-label">Mark selected</span>
-          <button id="mark-selected-read" type="button" class="success" title="Mark selected comicbooks 100% read for your account" aria-label="Read: mark selected comicbooks 100% read for your account" disabled>Read</button>
-          <button id="mark-selected-unread" type="button" title="Mark selected comicbooks unread (0%) for your account" aria-label="Unread: reset selected comicbooks to unread (0%) for your account" disabled>Unread</button>
-        </div>
-        <details class="selection-tools compact-disclosure"><summary>More selected actions</summary><div class="actions">
-          <button id="process-selected" type="button" class="primary" hidden disabled>Process selected</button>
-          <button id="bulk-metadata" type="button" hidden disabled>Edit selected metadata</button>
-          <button id="organize-selected" type="button" hidden disabled>Organize selected</button>
-          <button id="archive-selected" type="button" title="Move selected comicbooks to Archived using the default templates" hidden disabled>Archive</button>
-          <button id="export-selected-comics" type="button" disabled>Download selected</button>
-          <label><span class="sr-only">Add to manual list</span><select id="add-to-list"><option value="">Choose a list</option></select></label><button id="add-list-books" type="button" disabled>Add selected</button><button id="remove-list-books" type="button" class="danger" hidden disabled>Remove selected from this list</button>
-          <button id="delete-selected" type="button" class="danger" hidden disabled title="Review selected files before permanently deleting them and their catalog records for all users. No undo.">Delete selected permanently…</button>
-        </div></details>
       </div>
       <p id="management-status" role="status" tabindex="-1"></p>
       <p id="library-status" class="muted" role="status" tabindex="-1"></p>
       <span id="catalog-result-count" class="sr-only" role="status"></span>
+      </div>
+      <div class="selection-toolbar" role="group" aria-label="Selected books" hidden>
+        <span id="selection-count" role="status">0 selected</span>
+        <button id="clear-selection" type="button" class="quiet" aria-label="Clear selection" disabled>Clear</button>
+        <details class="selection-tools compact-disclosure"><summary>Actions</summary>
+        <div class="selection-panel">
+        <p class="selection-hint">Covers toggle selection. Clear to read. Select up to 100 books across pages.</p>
+        <div class="selection-mark" role="group" aria-labelledby="mark-selected-label">
+          <button id="select-page" type="button">Select page</button>
+          <span id="mark-selected-label">Mark selected</span>
+          <button id="mark-selected-read" type="button" class="success" title="Mark selected comicbooks 100% read for your account" aria-label="Read: mark selected comicbooks 100% read for your account" disabled>Read</button>
+          <button id="mark-selected-unread" type="button" title="Mark selected comicbooks unread (0%) for your account" aria-label="Unread: reset selected comicbooks to unread (0%) for your account" disabled>Unread</button>
+        </div>
+        <div class="actions">
+          <button id="process-selected" type="button" class="primary" hidden disabled>Process selected</button>
+          <button id="bulk-metadata" type="button" hidden disabled>Edit selected metadata</button>
+          <button id="organize-selected" type="button" hidden disabled>Organize selected</button>
+          <button id="archive-selected" type="button" aria-describedby="archive-hint" hidden disabled>Move to Archived</button>
+          <span id="archive-hint" class="muted">Moves all selected files immediately using the default folder and filename templates.</span>
+          <button id="export-selected-comics" type="button" disabled>Download selected</button>
+          <label><span class="sr-only">Add to manual list</span><select id="add-to-list"><option value="">Choose a list</option></select></label><button id="add-list-books" type="button" disabled>Add selected</button><button id="remove-list-books" type="button" class="danger" hidden disabled>Remove selected from this list</button>
+          <button id="delete-selected" type="button" class="danger" hidden disabled title="Review selected files before permanently deleting them and their catalog records for all users. No undo.">Delete selected permanently…</button>
+        </div></div></details>
       </div>
       <div id="books" class="book-grid" aria-label="Books"></div>
       <nav class="library-pagination library-pagination-bottom" aria-label="Library pages, bottom" hidden><button id="previous-books-bottom" type="button" aria-label="Previous library page" disabled>Previous</button><span id="library-page-bottom">Page 1 of 1</span><button id="next-books-bottom" type="button" aria-label="Next library page" disabled>Next</button></nav>
@@ -170,8 +170,8 @@
     <section id="reader-view" aria-labelledby="reader-title" hidden>
       <h1 id="reader-title" class="sr-only"></h1>
       <div class="reader-navigation">
-        <div class="reader-toolbar"><button id="close-reader" type="button" class="quiet reader-arrow">Library</button><button id="reader-details" type="button" aria-label="Book details" disabled>Details</button><button id="fullscreen" type="button" aria-pressed="false">Fullscreen</button>
-        <details class="reader-display compact-disclosure"><summary>Display settings</summary><div class="reader-display-panel"><div class="display-controls">
+        <div class="reader-toolbar"><button id="close-reader" type="button" class="quiet reader-arrow">Library</button>
+        <details class="reader-display compact-disclosure" name="reader-panel"><summary aria-label="Display settings">Display</summary><div class="reader-display-panel"><div class="display-controls">
           <label for="reader-mode">Mode <select id="reader-mode"><option value="single">Single page</option><option value="continuous">Continuous</option><option value="spread">Two-page spread</option></select></label>
           <label for="fit">Fit <select id="fit"><option value="page">Page</option><option value="width">Width</option></select></label>
           <label for="zoom">Zoom % <input id="zoom" type="number" min="50" max="300" step="1" value="100" inputmode="numeric"></label><button id="reset-zoom" type="button">100%</button>
@@ -180,6 +180,11 @@
           <label for="brightness">Brightness % <input id="brightness" type="number" min="50" max="200" step="1" value="100" inputmode="numeric"></label>
           <label for="contrast">Contrast % <input id="contrast" type="number" min="50" max="200" step="1" value="100" inputmode="numeric"></label><button id="reset-visuals" type="button">Reset visuals</button>
         </div>
+        <details class="compact-disclosure"><summary>Skip page types</summary>
+          <fieldset id="skip-types"><legend class="sr-only">Skip page types</legend><div id="skip-type-options"></div><button id="reset-skip-types" type="button">Show all page types</button><p class="muted">Unclassified and unknown types are never skipped. Position follows the saved reading order; physical page numbers refer to the original comicbook. A direct page or bookmark jump temporarily reveals a skipped page.</p></fieldset>
+        </details>
+        </div></details>
+        <details class="reader-bookmarks compact-disclosure" name="reader-panel"><summary>Bookmarks</summary><div class="reader-display-panel">
         <section aria-labelledby="personal-bookmarks-title"><h2 id="personal-bookmarks-title">My bookmarks</h2>
           <form id="bookmark-form"><label for="bookmark-name">Name for <span id="bookmark-page">current page</span></label><input id="bookmark-name" required maxlength="200" aria-describedby="bookmark-draft"><button id="save-bookmark" type="submit" class="success">Add / update bookmark</button><button id="discard-bookmark" type="button" class="quiet" hidden>Discard name</button></form>
           <p id="bookmark-draft" class="muted" role="status" hidden>Unsaved name stays with the labeled physical page as you read. Save it or discard it before naming another page.</p>
@@ -187,11 +192,11 @@
           <ul id="personal-bookmarks" aria-label="Personal bookmarks"></ul>
         </section>
         <section id="embedded-bookmarks-section" aria-labelledby="embedded-bookmarks-title" hidden><h2 id="embedded-bookmarks-title">Embedded bookmarks (read-only)</h2><ul id="embedded-bookmarks" aria-label="Embedded bookmarks"></ul></section>
-        <fieldset id="skip-types"><legend>Skip page types</legend><div id="skip-type-options"></div><button id="reset-skip-types" type="button">Show all page types</button><p class="muted">Unclassified and unknown types are never skipped. Position follows the saved reading order; physical page numbers refer to the original comicbook. A direct page or bookmark jump temporarily reveals a skipped page.</p></fieldset>
+        </div></details>
+        <button id="reader-details" type="button" aria-label="Book details" disabled>Details</button><button id="fullscreen" type="button" aria-pressed="false">Fullscreen</button>
+        <button id="toggle-reader-controls" type="button" aria-expanded="true">Hide controls</button>
         </div>
-      </details>
-        </div>
-        <div class="page-controls"><button id="previous-page" type="button" class="reader-arrow" aria-label="Previous page">Previous</button><button id="next-page" type="button" class="reader-arrow" data-direction="right" aria-label="Next page">Next</button><form id="page-form"><label for="page-number">Position</label><input id="page-number" type="number" inputmode="numeric" min="1" value="1" required><span id="page-count"></span><button type="submit" class="quiet">Go</button></form></div>
+        <div class="page-controls"><button id="previous-page" type="button" class="reader-arrow" aria-label="Previous page"><span>Previous</span></button><button id="next-page" type="button" class="reader-arrow" data-direction="right" aria-label="Next page"><span>Next</span></button><form id="page-form"><label for="page-number">Position</label><input id="page-number" type="number" inputmode="numeric" min="1" value="1" required><span id="page-count"></span><button type="submit" class="quiet">Go</button></form></div>
       </div>
       <div id="reader-error" class="notice error" role="alert" hidden></div>
       <p id="current-page-type" class="sr-only" role="status"></p>
@@ -199,7 +204,7 @@
       <p id="page-status" role="status">Loading book…</p>
       <div id="page-stage" class="page-stage" tabindex="0" role="region" aria-label="Comic pages"><div id="reader-pages" class="reader-pages"></div></div>
         <div class="preference-status"><span id="preferences-status" class="muted" role="status"></span><button id="retry-preferences" type="button" hidden>Retry preference save</button></div>
-      <div class="reader-toolbar"><span id="save-status" class="muted" role="status"></span><button id="retry-save" type="button" hidden>Retry progress save</button></div>
+      <div class="reader-toolbar"><span id="save-status" class="muted" role="status"></span><button id="retry-save" type="button" class="primary" hidden>Retry progress save</button><button id="leave-unsaved" type="button" hidden>Leave without saving progress…</button></div>
     </section>
   <section id="settings-view" aria-labelledby="server-settings-title" aria-describedby="server-settings-help" hidden>
     <div class="section-heading"><h1 id="server-settings-title" tabindex="-1">Server settings</h1><a id="settings-catalog-back" href="#library">Back to library</a></div>
@@ -230,7 +235,7 @@
           <p id="settings-area-paths-help" class="muted">Leave blank to disable an area. Use separate, non-overlapping folders outside regular library roots. Archived comicbooks appear only with the Archived filter; Unsorted is a separate intake for comicbooks awaiting organization. Save, restart, then scan to discover files. Changing paths never moves files automatically; use Move / rename or Organize selected to review and confirm moves between areas.</p>
         </fieldset>
         <fieldset id="settings-section-metadata" tabindex="-1"><legend>Metadata providers</legend>
-          <p id="settings-provider-help" class="muted">Choose Comicvine Match or Metron Match for each search. Each uses only its own credentials; there is no fallback. Credential changes take effect after restart.</p>
+          <p id="settings-provider-help" class="muted">Choose Comic Vine or Metron for each search. Each uses only its own credentials; there is no fallback. Credential changes take effect after restart.</p>
           <div class="settings-columns settings-providers">
           <div class="form-stack">
           <h2>Metron</h2>
@@ -295,13 +300,14 @@
     </div>
   </section>
   <section id="metadata-view" aria-labelledby="metadata-title" hidden>
-    <div class="section-heading"><h1 id="metadata-title" tabindex="-1">Edit metadata</h1><button id="metadata-back" type="button" class="quiet">Back</button></div>
+    <h1 id="metadata-title" tabindex="-1">Edit metadata</h1>
     <p class="muted">Check the fields or custom values to save in the library database. Source comicbooks stay unchanged.</p>
     <div class="metadata-tools"><label for="metadata-field-search">Find a field<input id="metadata-field-search" type="search" placeholder="Title, writer, publisher…"></label><label class="checkbox"><input id="metadata-changed-only" type="checkbox">Checked fields only</label><p id="metadata-change-summary" role="status"></p></div>
     <form id="metadata-form" class="form-stack">
-      <div class="actions list-actions">
-        <button id="save-metadata" type="submit" class="success" disabled>Save checked changes</button>
-        <button id="apply-metadata" type="submit" class="success" hidden disabled>Apply reviewed changes</button>
+      <div class="actions editor-actions">
+        <button id="metadata-back" type="button" class="quiet">Back</button>
+        <button id="save-metadata" type="submit" class="success" disabled>Save</button>
+        <button id="apply-metadata" type="submit" class="success" hidden disabled>Apply<span class="sr-only"> reviewed changes</span></button>
       </div>
     <p id="metadata-status" role="status" tabindex="-1"></p>
       <section id="metadata-preview" aria-labelledby="metadata-preview-title" tabindex="-1" hidden><h2 id="metadata-preview-title">Review exact changes</h2><p class="muted">Only actual changes are listed. Quoted values preserve whitespace; empty strings and removed values are shown explicitly. Applying changes updates only the library database.</p><div id="metadata-preview-books"></div></section>
@@ -413,15 +419,16 @@
     <div id="metadata-report-items"></div>
   </dialog>
   <dialog id="page-metadata-dialog" aria-labelledby="page-metadata-title">
-    <div class="dialog-heading"><h2 id="page-metadata-title">Edit pages &amp; bookmarks</h2><button type="button" data-close="page-metadata-dialog" class="quiet">Close</button></div>
-    <p class="muted">Changes apply to all readers. Source files, private bookmarks and reading progress stay unchanged.</p>
-    <p>Drag thumbnails or use Move earlier / Move later. Page details stay with their original page.</p>
-    <p class="muted">File changes, including metadata write-back, invalidate custom order. Rescan externally changed files first.</p>
+    <h2 id="page-metadata-title">Edit pages &amp; bookmarks</h2>
     <form id="page-metadata-form">
-      <div class="actions">
-        <button id="save-page-changes" type="submit" class="success" disabled>Save changes</button>
-        <button id="reset-page-changes" type="button">Reset changes</button>
+      <div class="actions editor-actions">
+        <button type="button" data-close="page-metadata-dialog" class="quiet">Close</button>
+        <button id="save-page-changes" type="submit" class="success" disabled>Save<span class="sr-only"> changes</span></button>
+        <button id="reset-page-changes" type="button">Reset<span class="sr-only"> changes</span></button>
       </div>
+      <p class="muted">Changes apply to all readers. Source files, private bookmarks and reading progress stay unchanged.</p>
+      <p>Drag thumbnails or use Move earlier / Move later. Page details stay with their original page.</p>
+      <p class="muted">File changes, including metadata write-back, invalidate custom order. Rescan externally changed files first.</p>
       <p id="page-order-status" role="status" aria-live="polite"></p>
       <p id="page-order-draft-state" class="muted"></p>
       <p id="page-metadata-status" role="status"></p>
@@ -435,7 +442,10 @@
     <p id="intake-scope"></p>
     <label for="intake-queue">Review queue</label><select id="intake-queue"></select>
     <label for="intake-root">Destination</label><select id="intake-root" disabled></select>
-    <p id="intake-source"></p>
+    <div class="intake-candidate">
+      <div id="intake-current-cover" class="intake-cover"></div>
+      <details class="compact-disclosure"><summary>Source: <span id="intake-book"></span></summary><p id="intake-source"></p></details>
+    </div>
     <p id="intake-outcome" role="status"></p>
     <div class="actions"><button id="intake-refresh" type="button">Refresh processing status</button><button id="intake-recover" type="button" hidden>Recover interrupted processing</button></div>
     <section id="cbz-replacement" hidden>
@@ -445,23 +455,23 @@
       </form>
     </section>
     <form id="intake-form" class="form-stack">
-      <div class="intake-candidate">
-        <div id="intake-current-cover" class="intake-cover"></div>
-        <fieldset id="intake-hints" disabled><legend>Editable search hints</legend>
-          <label><span id="intake-series-label">Series name or provider series URL (required)</span><input id="intake-series" required maxlength="200" aria-describedby="intake-series-help"></label>
-          <p id="intake-series-help" class="muted"></p>
-          <div class="intake-short-fields">
-            <label>Issue number<input id="intake-number" maxlength="40"></label>
-            <label>Issue year<input id="intake-year" type="number" min="1" max="9999" step="1" aria-describedby="intake-date-help"></label>
-            <label>Volume<input id="intake-volume" type="number" min="1" max="9999" step="1" aria-describedby="intake-date-help"></label>
-          </div>
-          <p id="intake-date-help" class="muted">Issue year is the release year, or the cover year if unavailable. For Volume, enter the run’s start year or its volume number.</p>
-          <label>Publisher<input id="intake-publisher" maxlength="200"></label>
-          <label>Auto-accept score (0–100)<input id="intake-auto-score" type="number" min="0" max="100" step="1" placeholder="Off" aria-describedby="intake-auto-help"></label>
-          <p id="intake-auto-help" class="muted"></p>
-        </fieldset>
-      </div>
-      <div class="actions"><button id="intake-match-comicvine" type="submit" name="provider" value="comicvine" disabled>Comicvine Match</button><button id="intake-match-metron" type="submit" name="provider" value="metron" disabled>Metron Match</button><button id="intake-cancel" type="button" class="quiet" hidden>Cancel request</button></div>
+      <fieldset id="intake-hints" disabled><legend>Editable search hints</legend>
+        <label><span id="intake-series-label">Series name or provider URL (required)</span><input id="intake-series" required maxlength="200" aria-describedby="intake-series-help"></label>
+        <div class="intake-short-fields">
+          <label>Issue #<input id="intake-number" maxlength="40"></label>
+          <label>Issue year<input id="intake-year" type="number" min="1" max="9999" step="1" aria-describedby="intake-date-help"></label>
+          <label>Volume<input id="intake-volume" type="number" min="1" max="9999" step="1" aria-describedby="intake-date-help"></label>
+        </div>
+        <label>Publisher<input id="intake-publisher" maxlength="200"></label>
+        <details class="compact-disclosure">
+          <summary>Series URLs, year and volume</summary>
+          <p id="intake-series-help">For an exact run, paste https://comicvine.gamespot.com/series-name/4050-{id}/ or https://metron.cloud/series/{id}/ and choose the corresponding provider.</p>
+          <p id="intake-date-help">Use the release year or, if unavailable, the cover year. Volume can be the run’s start year or volume number.</p>
+        </details>
+        <label>Auto-accept score (0–100)<input id="intake-auto-score" type="number" min="0" max="100" step="1" placeholder="Off" aria-describedby="intake-auto-help"></label>
+        <p id="intake-auto-help" role="status"></p>
+      </fieldset>
+      <div class="actions"><button id="intake-match-comicvine" type="submit" name="provider" value="comicvine" aria-describedby="intake-auto-help" disabled>Comic Vine: Find matches</button><button id="intake-match-metron" type="submit" name="provider" value="metron" aria-describedby="intake-auto-help" disabled>Metron: Find matches</button><button id="intake-cancel" type="button" class="quiet" hidden>Cancel request</button></div>
     </form>
     <div id="intake-feedback">
       <div id="intake-progress" hidden>
@@ -552,9 +562,19 @@
       <fieldset id="list-controls"><legend id="list-controls-legend">Private reading list</legend><label>Name (required)<input id="list-name" required maxlength="200" aria-describedby="list-status"></label><label>Kind<select id="list-kind"><option value="manual">Manual reading list</option><option value="smart">Smart list</option></select></label>
         <label>Folder<select id="list-folder"><option value="">Unfiled</option></select></label>
         <p id="filter-save-help" class="muted" hidden>Only these advanced rules are saved. Your current location, basic filters, and catalog view stay unchanged.</p>
-        <fieldset id="smart-list-controls" hidden disabled><legend>Smart rules</legend><label>Match<select id="list-match"><option value="all">All rules (AND)</option><option value="any">Any rule (OR)</option></select></label><div id="list-rules"></div><button id="add-list-rule" type="button">Add rule</button><button id="add-list-group" type="button">Add group</button><p class="muted">Use 1–20 rules, up to 20 nonempty groups and four levels. Not set finds missing metadata. Issue ranges use natural order; publication dates need a complete date. Rating 0 means unrated.</p><p class="muted">Preview uses Library only, without search or basic filters. Preview before saving a smart list.</p><button id="preview-list" type="button">Preview matches</button><p id="list-preview-status" role="status"></p><nav class="library-pagination" aria-label="Smart list preview pages"><button id="previous-list-preview" type="button" disabled>Previous matches</button><span id="list-preview-page" role="status">Page 1 of 1</span><button id="next-list-preview" type="button" disabled>Next matches</button></nav><div id="list-preview-items"></div></fieldset>
+        <fieldset id="smart-list-controls" hidden disabled><legend>Smart rules</legend>
+          <label>Match<select id="list-match"><option value="all">All rules (AND)</option><option value="any">Any rule (OR)</option></select></label>
+          <div id="list-rules"></div><button id="add-list-rule" type="button">Add rule</button><button id="add-list-group" type="button">Add group</button>
+          <details id="list-rule-help" class="compact-disclosure"><summary>Rule syntax and limits</summary><p>Use 1–20 rules, up to 20 nonempty groups and four levels. Not set finds missing metadata. Issue ranges use natural order; publication dates need a complete date. Rating 0 means unrated.</p></details>
+          <p id="list-preview-help" class="muted">Preview checks the whole Library without your search or basic filters. <span id="list-save-help">Preview before saving a smart list.</span></p>
+          <button id="preview-list" type="button" aria-describedby="list-preview-help">Preview Library matches</button>
+          <p id="list-preview-status" role="status"></p>
+          <nav class="library-pagination" aria-label="Smart list preview pages" hidden><button id="previous-list-preview" type="button" disabled>Previous matches</button><span id="list-preview-page" role="status">Page 1 of 1</span><button id="next-list-preview" type="button" disabled>Next matches</button></nav>
+          <div id="list-preview-items"></div>
+        </fieldset>
       </fieldset>
       <p id="list-rule-status" role="status"></p><button id="retry-list-rules" type="button" hidden>Retry loading rule fields</button>
+      <p id="list-apply-help" class="muted" hidden>Apply filters combines these rules with your current location, search and basic filters. Results can differ from the Library preview.</p>
       <div class="actions filter-actions"><button id="save-list" type="submit">Save list</button><button id="save-filter-list" type="button" hidden>Save as smart list…</button><button id="back-to-filter" type="button" class="quiet" hidden>Back to filters</button></div>
     </form><p id="list-status" role="status"></p>
   </dialog>

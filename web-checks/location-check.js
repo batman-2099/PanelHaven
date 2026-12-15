@@ -67,7 +67,7 @@
     await waitFor(() => !$('reader-view').hidden && $("page-stage").querySelector(".reader-page"));
     $("catalog-home").click();
     await waitFor(() => idle() && location.hash === "#unsorted");
-    $("catalog-arrangement").open = true;
+    $("advanced-filters").open = true;
     $("stack-by").value = "series";
     change("stack-by");
     await waitFor(idle);

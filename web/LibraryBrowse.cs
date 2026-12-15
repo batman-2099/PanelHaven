@@ -1,9 +1,14 @@
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace PanelHaven.Web;
 
 public sealed record BookGroup(string Key, string Label, int Count, string? CoverId,
-    int Unread, int InProgress, int Completed, int CompletionPercent, int? Volume = null);
+    int Unread, int InProgress, int Completed, int CompletionPercent, int? Volume = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ContinuationIndex { get; init; }
+}
 public sealed record BookGroupPage(List<BookGroup> Items, int Total, int Page, int PageSize)
 {
     public IReadOnlyList<BookSection> Sections { get; init; } = Array.Empty<BookSection>();
@@ -280,8 +285,9 @@ public sealed partial class LibraryStore
         using var transaction = db.BeginTransaction(deferred: true);
         using var command = Command(db, "", ("$user", user), ("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         command.Transaction = transaction;
+        var area = LocationFilter(command, "library");
         var filter = " FROM books b LEFT JOIN progress p ON p.book_id=b.id AND p.user_id=$user"
-            + " WHERE trim(b.series)<>'' AND " + LocationFilter(command, "library");
+            + " WHERE trim(b.series)<>'' AND " + area;
         var partition = "b.series," + VolumeColumn;
         var grouped = SeriesCoverRanks(filter, partition) + $$"""
             ,series AS (
@@ -297,9 +303,27 @@ public sealed partial class LibraryStore
         command.CommandText = grouped + "SELECT COUNT(*) FROM series WHERE " + eligibility;
         var total = Convert.ToInt32(command.ExecuteScalar());
         page = Math.Min(page, Math.Max(1, (int)((total + (long)pageSize - 1) / pageSize)));
-        command.CommandText = grouped
-            + "SELECT key,count,cover,unread,in_progress,completed,volume FROM series WHERE " + eligibility
+        var shelf = "SELECT key,count,cover,unread,in_progress,completed,volume,publisher FROM series WHERE " + eligibility
             + " ORDER BY " + order + "key COLLATE NOCASE,key,volume LIMIT $limit OFFSET $offset";
+        if (kind == "on-deck")
+        {
+            // Rank every row in the opened stack's order, but only offer readable issues as destinations.
+            command.CommandText = grouped + $$"""
+                , shelf AS ({{shelf}}), issues AS (
+                    SELECT b.series,{{VolumeColumn}} AS volume,b.availability,b.page_count,p.completed,
+                        ROW_NUMBER() OVER (PARTITION BY {{partition}} ORDER BY b.number COLLATE NATURAL_NUMBER,b.id)-1 AS idx
+                    FROM books b JOIN shelf s ON b.series=s.key AND {{VolumeColumn}} IS s.volume
+                    LEFT JOIN progress p ON p.book_id=b.id AND p.user_id=$user
+                    WHERE {{area}}
+                )
+                SELECT s.key,s.count,s.cover,s.unread,s.in_progress,s.completed,s.volume,
+                    COALESCE(MIN(i.idx) FILTER (WHERE i.completed=0),MIN(i.idx) FILTER (WHERE i.completed IS NULL))
+                FROM shelf s LEFT JOIN issues i ON i.series=s.key AND i.volume IS s.volume
+                    AND i.availability='available' AND i.page_count>0
+                GROUP BY s.key,s.volume ORDER BY s.publisher COLLATE NOCASE,s.key COLLATE NOCASE,s.key,s.volume
+                """;
+        }
+        else command.CommandText = grouped + shelf;
         command.Parameters.AddWithValue("$limit", pageSize);
         command.Parameters.AddWithValue("$offset", (page - 1) * (long)pageSize);
         var result = new List<BookGroup>(Math.Min(pageSize, total));
@@ -309,7 +333,10 @@ public sealed partial class LibraryStore
                 int? volume = reader.IsDBNull(6) ? null : reader.GetInt32(6);
                 result.Add(new BookGroup(reader.GetString(0), reader.GetString(0), reader.GetInt32(1),
                     reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt32(3), reader.GetInt32(4),
-                    reader.GetInt32(5), (int)(reader.GetInt64(5) * 100 / reader.GetInt64(1)), volume));
+                    reader.GetInt32(5), (int)(reader.GetInt64(5) * 100 / reader.GetInt64(1)), volume)
+                {
+                    ContinuationIndex = kind == "on-deck" && !reader.IsDBNull(7) ? reader.GetInt32(7) : null
+                });
             }
         transaction.Commit();
         return new BookGroupPage(result, total, page, pageSize);

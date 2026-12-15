@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess
 import sys
@@ -96,10 +95,9 @@ def check():
                         else:
                             raise AssertionError("Flush failure must stop retention")
                         remove.assert_not_called()
-                    assert flushed == [False, True, True, True][:failure_at + 1]
                     assert oldest.exists() and newest.exists(), "Flush failure removed a recovery point"
-                    for failed in set(root.iterdir()) - before:
-                        shutil.rmtree(failed)
+                    failed, = set(root.iterdir()) - before
+                    assert not backup.owned_backup(failed), "A failed backup would count against the next retention run"
 
                 with patch.object(backup.subprocess, "run", side_effect=publish):
                     backup.main()

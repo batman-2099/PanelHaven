@@ -11,18 +11,7 @@ public static class DataRelocation
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.Any(char.IsControl))
             throw new ArgumentException("Use an absolute path without control characters.");
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        for (var current = full; current is not null; current = Path.GetDirectoryName(current))
-        {
-            try
-            {
-                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Symlinks and reparse points are not allowed: " + current);
-            }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
-        }
-        return full;
+        return StateMaintenance.SafePath(path);
     }
 
     public static bool Overlaps(string first, string second)
@@ -53,7 +42,13 @@ public static class DataRelocation
     {
         var document = store.Document;
         if (document.PendingDataPath is not { } destination) return;
-        try { Validate(document, destination, store.Path); }
+        ServerSettingsDocument? recovery = null;
+        try
+        {
+            Validate(document, destination, store.Path);
+            destination = SafePath(destination);
+            recovery = store.RelocationRecovery(destination);
+        }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             SaveFailure(error);
@@ -62,10 +57,14 @@ public static class DataRelocation
         // A handoff may start before the old process releases its lease. Leave the queued move intact so systemd retries.
         using var lease = StateMaintenance.Acquire(document.Settings.DataPath);
         using var destinationLease = StateMaintenance.Acquire(destination);
+        using var gate = StateMaintenance.AcquireBackupGate(document.Settings.DataPath);
         try
         {
-            CopyLocked(document.Settings.DataPath, destination, () => store.Save(document with { Revision = document.Revision + 1,
-                Settings = document.Settings with { DataPath = SafePath(destination) }, PendingDataPath = null, RelocationError = null }));
+            CopyLocked(document.Settings.DataPath, destination);
+            // Recovery must follow the cutover without adopting the untested listener or credentials.
+            store.Persist(document with { Revision = document.Revision + 1,
+                Settings = document.Settings with { DataPath = destination }, PendingDataPath = null, RelocationError = null },
+                recovery with { Settings = recovery.Settings with { DataPath = destination }, PendingDataPath = null });
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
             or InvalidOperationException or System.Xml.XmlException or Microsoft.Data.Sqlite.SqliteException)
@@ -73,18 +72,11 @@ public static class DataRelocation
             SaveFailure(error);
         }
 
-        void SaveFailure(Exception error) => store.Save(document with { Revision = document.Revision + 1, PendingDataPath = null,
-            RelocationError = "Data relocation failed; the original data remains active. " + error.Message });
+        void SaveFailure(Exception error) => store.Persist(document with { Revision = document.Revision + 1, PendingDataPath = null,
+            RelocationError = "Data relocation failed; the original data remains active. " + error.Message }, recovery);
     }
 
-    public static void Copy(string source, string destination)
-    {
-        using var lease = StateMaintenance.Acquire(source);
-        using var destinationLease = StateMaintenance.Acquire(destination);
-        CopyLocked(source, destination, null);
-    }
-
-    private static void CopyLocked(string source, string destination, Action? commit)
+    private static void CopyLocked(string source, string destination)
     {
         source = SafePath(source);
         destination = SafePath(destination);
@@ -96,8 +88,7 @@ public static class DataRelocation
         try
         {
             // Reuse the validated SQLite snapshot and complete key-ring copy, including committed WAL state.
-            StateMaintenance.Backup(source, stage);
-            using var gate = StateMaintenance.AcquireBackupGate(source);
+            StateMaintenance.BackupLocked(source, stage);
             foreach (var entry in Directory.EnumerateFileSystemEntries(source))
             {
                 var name = Path.GetFileName(entry);
@@ -109,7 +100,6 @@ public static class DataRelocation
             if (Path.Exists(destination)) throw new IOException("The destination appeared during relocation; nothing was overwritten.");
             Directory.Move(stage, destination);
             LibraryStore.FlushArchivePath(parent, true);
-            commit?.Invoke();
         }
         finally
         {

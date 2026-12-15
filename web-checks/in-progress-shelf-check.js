@@ -13,7 +13,7 @@
   };
   assert(window.panelHavenInProgressCheck?.disposable === true, 'Disposable server required.');
   const idle = () => $('books').getAttribute('aria-busy') !== 'true';
-  assert(!$('library-view').hidden && $('library-location').value === 'library', 'Start on the Library page.');
+  assert(!$('library-view').hidden && history.state?.catalog?.location === 'library', 'Start on the Library page.');
   await waitFor(idle);
   $('group-by').value = 'none';
   $('stack-by').value = 'series';
@@ -23,9 +23,9 @@
   $('book-status').dispatchEvent(new Event('change', { bubbles: true }));
   await waitFor(idle);
   assert($('stack-by').value === 'none', 'In Progress did not switch to individual comicbooks.');
-  const cover = $('books').querySelector('[data-library-focus^="book:"]');
+  const cover = $('books').querySelector('.cover-button');
   assert(cover, 'An in-progress fixture is required.');
-  const id = cover.dataset.libraryFocus.slice('book:'.length);
+  const id = cover.closest('.book-card').querySelector('[data-book-id]').dataset.bookId;
   const response = await fetch(`/api/books/${id}`);
   assert(response.ok, 'Cannot read fixture.');
   const book = await response.json();
@@ -36,7 +36,7 @@
   await $('reader-pages').querySelector('img').decode();
   assert(Number($('page-number').value) === book.currentPage + 1, 'In Progress did not resume the saved reading position.');
   $('close-reader').click();
-  await waitFor(() => !$('library-view').hidden && idle() && document.activeElement?.dataset.libraryFocus === `book:${id}`);
+  await waitFor(() => !$('library-view').hidden && idle() && document.activeElement?.dataset.libraryFocus === cover.dataset.libraryFocus);
   assert($('book-status').value === 'in-progress', 'Reader return lost the selected reading status.');
   const completed = await fetch('/api/reading-status', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PanelHaven-Request': '1' }, body: JSON.stringify({ bookIds: [id], completed: true }) });
   assert(completed.ok, 'Could not complete the disposable fixture.');
@@ -44,7 +44,7 @@
   await waitFor(idle);
   assert(![...$('books').querySelectorAll('[data-book-id]')].some(node => node.dataset.bookId === id),
     'Completed comicbook remained in In Progress.');
-  assert($('book-status').value === 'in-progress' && $('reading-list').size > 1,
-    'Refresh lost In Progress or collapsed reading lists.');
-  console.log('PASS: In Progress main-grid selection, real saved-position resume, return focus, completed-book removal, refresh state, expanded reading lists.');
+  assert($('book-status').value === 'in-progress' && !$('reading-list').disabled,
+    'Refresh lost In Progress or disabled reading lists.');
+  console.log('PASS: In Progress main-grid selection, real saved-position resume, return focus, completed-book removal and refresh state.');
 })();

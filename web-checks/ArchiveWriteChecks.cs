@@ -425,10 +425,32 @@ public static class ArchiveWriteChecks
             Check(preview.Entries.Count == 2 && preview.Entries.All(entry => !entry.After!.Contains("<Title")),
                 "A cleared scalar remained in legacy metadata and could reappear on import.");
             store.ApplyArchiveWrite(id, new(preview.Revision, true));
-            var fresh = new LibraryStore(Path.Combine(directory, "fresh.sqlite"), [directory]);
+            var freshDatabase = Path.Combine(directory, "fresh.sqlite");
+            var fresh = new LibraryStore(freshDatabase, [directory]);
             Check(fresh.ScanAsync(default).GetAwaiter().GetResult().Added == 1, "Written archive did not re-import.");
-            Check(!fresh.GetMetadata(fresh.ListBooks("owner", null).Items.Single().Id).Fields.ContainsKey("Title"),
-                "Re-import resurrected a scalar removed by write-back.");
+            var freshId = fresh.ListBooks("owner", null).Items.Single().Id;
+            Check(!fresh.GetMetadata(freshId).Fields.ContainsKey("Title"), "Re-import resurrected a scalar removed by write-back.");
+
+            // An external removal makes write-back possible without any catalog edits.
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Update)) archive.GetEntry("comicinfo.XML")!.Delete();
+            var beforeConflict = File.ReadAllBytes(path);
+            preview = fresh.PreviewArchiveWrite(freshId);
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = freshDatabase }.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TRIGGER conflict_after_reservation AFTER UPDATE OF availability ON books
+                    WHEN NEW.availability='unavailable' BEGIN UPDATE books SET title='Concurrent change' WHERE id=NEW.id; END;
+                    """;
+                command.ExecuteNonQuery();
+                Reject<ArchiveWriteConflictException>(() => fresh.ApplyArchiveWrite(freshId, new(preview.Revision, true)));
+                command.CommandText = "SELECT edited FROM books WHERE availability='unavailable'";
+                Check(command.ExecuteScalar() is 0L && File.ReadAllBytes(path).SequenceEqual(beforeConflict),
+                    "Failed publication marked an untouched book edited, lost the serving guard, or changed the source.");
+            }
+            Check(fresh.ScanAsync(default).GetAwaiter().GetResult().Updated == 1
+                && !fresh.GetMetadata(freshId).Fields.ContainsKey("Publisher"), "Reservation blocked metadata refresh on rescan.");
             Check(!Directory.Exists(Path.Combine(directory, "archive-backups"))
                 && !Directory.EnumerateFiles(directory, ".panelhaven-*.tmp").Any(),
                 "Later metadata writes created an original backup or leaked staging.");

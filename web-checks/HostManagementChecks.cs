@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -50,7 +51,8 @@ public static class HostManagementChecks
             File.WriteAllText(Path.Combine(source, "durable-state"), "all state, not only the backup scope");
             var options = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["DataPath"] = source, ["ServerSettingsPath"] = settingsPath, ["Libraries:0"] = libraries
+                ["DataPath"] = source, ["ServerSettingsPath"] = settingsPath, ["Libraries:0"] = libraries,
+                ["urls"] = "http://localhost:5080", ["Metron:ApiToken"] = "working-token"
             }).Build();
             var store = ServerSettings.Load(options, root);
             Reject(() => DataRelocation.Validate(store.Document, source, settingsPath));
@@ -58,11 +60,20 @@ public static class HostManagementChecks
             Reject(() => DataRelocation.Validate(store.Document, Path.Combine(libraries, "nested"), settingsPath));
             Reject(() => DataRelocation.Validate(store.Document, settingsPath, settingsPath));
             Reject(() => DataRelocation.Validate(store.Document, Path.Combine(root, "missing", "new"), settingsPath));
-            using (StateMaintenance.Acquire(source)) Reject(() => DataRelocation.Copy(source, destination));
-            Check(!Directory.Exists(destination), "Lease contention published relocation state.");
-            using (StateMaintenance.AcquireBackupGate(source)) Reject(() => DataRelocation.Copy(source, destination));
-            Check(!Directory.Exists(destination), "Backup gate contention published relocation state.");
-            store.Save(store.Document with { PendingDataPath = destination });
+            void QueueAndReload(string target)
+            {
+                store.QueueRelocation(target);
+                store = ServerSettings.Load(options, root);
+            }
+            void CheckRecovery(string path, string url, string token)
+            {
+                var previous = JsonSerializer.Deserialize<ServerSettingsDocument>(File.ReadAllText(store.RecoveryPath), JsonSerializerOptions.Web)!;
+                Check(previous.PendingDataPath is null && previous.Settings.DataPath == path
+                    && previous.Settings.Urls.SequenceEqual([url]) && previous.MetronApiToken == token,
+                    "Recovery switched to unproven settings, queued another move or pointed to stale state.");
+            }
+            store.Update(0, store.Document.Settings with { Urls = ["http://localhost:5081"] }, "next-token", false, null, false);
+            QueueAndReload(destination);
             var queued = store.Document;
             var queuedFile = File.ReadAllText(settingsPath);
             foreach (var busyPath in new[] { source, destination })
@@ -71,9 +82,15 @@ public static class HostManagementChecks
                 Check(store.Document == queued && File.ReadAllText(settingsPath) == queuedFile && !Directory.Exists(destination),
                     "Startup lease contention cleared or changed the queued relocation instead of allowing handoff retry.");
             }
+            using (StateMaintenance.AcquireBackupGate(source)) Reject(() => DataRelocation.Execute(store));
+            Check(File.ReadAllText(settingsPath) == queuedFile && !Directory.Exists(destination),
+                "Backup gate contention published state or lost the queued relocation.");
             DataRelocation.Execute(store);
+            store = ServerSettings.Load(options, root);
             Check(store.Document.Settings.DataPath == destination && store.Document.PendingDataPath is null
-                && store.Document.RelocationError is null, "Verified relocation was not committed.");
+                && store.Document.RelocationError is null && store.Document.Settings.Urls.Single() == "http://localhost:5081"
+                && store.Document.MetronApiToken == "next-token", "Verified relocation was not committed.");
+            CheckRecovery(destination, "http://localhost:5080", "working-token");
             Check(Directory.Exists(source) && File.ReadAllText(Path.Combine(durableDirectory, "state.bin")) == "opaque durable state",
                 "Relocation deleted or changed the recovery source.");
             Check(File.ReadAllText(Path.Combine(destination, "durable", "nested", "state.bin")) == "opaque durable state"
@@ -82,6 +99,18 @@ public static class HostManagementChecks
             Check(Protector(destination).Unprotect(protectedValue) == "durable-cookie-secret", "Relocation lost key material.");
             Check(new Accounts(Path.Combine(destination, "panelhaven.sqlite")).Authenticate("relocation-reader", "relocation-check-password")?.Id == owner.Id,
                 "Relocated database failed account recovery.");
+            var occupied = Path.Combine(root, "occupied");
+            store.Update(store.Document.Revision, store.Document.Settings with { Urls = ["http://localhost:5082"] },
+                "unverified-token", false, null, false);
+            QueueAndReload(occupied);
+            Directory.CreateDirectory(occupied);
+            File.WriteAllText(Path.Combine(occupied, "keep"), "untouched");
+            DataRelocation.Execute(store);
+            store = ServerSettings.Load(options, root);
+            Check(store.Document.Settings.DataPath == destination && store.Document.PendingDataPath is null
+                && store.Document.RelocationError is not null && store.Document.MetronApiToken == "unverified-token"
+                && File.ReadAllText(Path.Combine(occupied, "keep")) == "untouched", "A failed move clobbered existing content or settings.");
+            CheckRecovery(destination, "http://localhost:5081", "next-token");
             if (!OperatingSystem.IsWindows())
             {
                 foreach (var file in Directory.EnumerateFiles(destination, "*", SearchOption.AllDirectories)
@@ -90,7 +119,7 @@ public static class HostManagementChecks
                 var badTarget = Path.Combine(root, "failed");
                 var link = Path.Combine(destination, "unsafe-link");
                 File.CreateSymbolicLink(link, Path.Combine(source, "durable-state"));
-                store.Save(store.Document with { PendingDataPath = badTarget });
+                QueueAndReload(badTarget);
                 DataRelocation.Execute(store);
                 Check(store.Document.Settings.DataPath == destination && store.Document.PendingDataPath is null
                     && store.Document.RelocationError is not null && !Directory.Exists(badTarget), "Failed relocation changed active state or will retry forever.");
@@ -100,18 +129,13 @@ public static class HostManagementChecks
                 {
                     var fifo = Path.Combine(destination, "fifo");
                     Check(MakeFifo(fifo, 0x180) == 0, "Could not create the special-file fixture.");
-                    Reject(() => DataRelocation.Copy(destination, badTarget));
+                    QueueAndReload(badTarget);
+                    DataRelocation.Execute(store);
                     File.Delete(fifo);
-                    Check(!Directory.Exists(badTarget), "A special state file was copied.");
+                    Check(store.Document.RelocationError is not null && store.Document.Settings.DataPath == destination
+                        && store.Document.PendingDataPath is null && !Directory.Exists(badTarget), "A special state file was copied.");
                 }
             }
-            var occupied = Path.Combine(root, "occupied");
-            Directory.CreateDirectory(occupied);
-            File.WriteAllText(Path.Combine(occupied, "keep"), "untouched");
-            store.Save(store.Document with { PendingDataPath = occupied });
-            DataRelocation.Execute(store);
-            Check(store.Document.Settings.DataPath == destination && File.ReadAllText(Path.Combine(occupied, "keep")) == "untouched",
-                "A failed move clobbered existing content.");
 
             Reject(() => ServerHost.ValidateBackup(store.Document.Settings with { Backup = new(true, destination, "03:00", 14) }, settingsPath));
             Reject(() => ServerHost.ValidateBackup(store.Document.Settings with { Backup = new(true, root, "03:00", 14) }, settingsPath));

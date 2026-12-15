@@ -192,13 +192,13 @@ public sealed partial class LibraryStore
                 if (ReadArchiveCatalog(db, reservation, id) != plan.Catalog) throw new ArchiveWriteConflictException();
                 CheckArchiveSource(plan, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                using var reserve = Command(db, "UPDATE books SET availability='unavailable',edited=1 WHERE id=$id", ("$id", id));
+                using var reserve = Command(db, "UPDATE books SET availability='unavailable' WHERE id=$id", ("$id", id));
                 reserve.Transaction = reservation;
                 if (reserve.ExecuteNonQuery() != 1) throw new ArchiveWriteConflictException();
                 reservation.Commit();
             }
             using var transaction = db.BeginTransaction(deferred: false);
-            if (ReadArchiveCatalog(db, transaction, id) != (plan.Catalog with { Edited = 1 })) throw new ArchiveWriteConflictException();
+            if (ReadArchiveCatalog(db, transaction, id) != plan.Catalog) throw new ArchiveWriteConflictException();
             CheckArchiveSource(plan, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var replaced = false;

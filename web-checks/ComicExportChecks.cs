@@ -49,6 +49,7 @@ public static class ComicExportChecks
                     using (var metadata = new StreamWriter(zip.CreateEntry("ComicInfo.xml").Open())) metadata.Write(xml);
                 using (var metadata = new StreamWriter(zip.CreateEntry("ComicBook.xml").Open()))
                     metadata.Write("<ComicBook xmlns='urn:legacy' xmlns:x='urn:extension'><x:Title>Extension title</x:Title><Title>Legacy shared</Title><Unknown>keep</Unknown><x:ReadTime>shared extension</x:ReadTime>"
+                        + (filename == "legacy-only.cbz" ? "<CustomValuesStore>Remove=obsolete</CustomValuesStore><x:CustomValuesStore>extension</x:CustomValuesStore>" : "")
                         + string.Concat(privateFields.Select(field => $"<{field}>1</{field}>")) + "</ComicBook>");
                 using var unrelated = new StreamWriter(zip.CreateEntry("notes.txt").Open()); unrelated.Write("not shared metadata");
             }
@@ -78,7 +79,9 @@ public static class ComicExportChecks
                     Check(exported.ContentType == "application/vnd.comicbook+zip" && exported.FileName.EndsWith(".cbz"), "Wrong single export headers.");
                     if (!OperatingSystem.IsWindows()) Check(File.GetUnixFileMode(temporary) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "Export stage is not private.");
                     using var zip = new ZipArchive(exported.Stream, ZipArchiveMode.Read, true);
-                    Check(zip.Entries.Count == 3 && zip.GetEntry("ComicBook.xml") is null && zip.GetEntry("notes.txt") is null, "Private or unrelated source entries escaped.");
+                    var hasCustom = book.Title == "Legacy shared";
+                    Check(zip.Entries.Count == (hasCustom ? 4 : 3) && (zip.GetEntry("ComicBook.xml") is not null) == hasCustom
+                        && zip.GetEntry("notes.txt") is null, "Private or unrelated source entries escaped.");
                     Check(Bytes(zip.GetEntry("00001.png")!).SequenceEqual(png) && Bytes(zip.GetEntry("00002.gif")!).SequenceEqual(gif), "Export order or exact image payload changed.");
                     var metadata = XDocument.Parse(Encoding.UTF8.GetString(Bytes(zip.GetEntry("ComicInfo.xml")!)));
                     var ns = metadata.Root!.Name.Namespace;
@@ -137,7 +140,7 @@ public static class ComicExportChecks
             Check(write.Changes.All(change => change.Field != "Title") && write.Entries.All(entry => entry.Name != "ComicBook.xml"),
                 "Writing a synthesized ComicInfo would remove or change namespaced legacy metadata.");
             store.EditMetadata(editedId, new(new() { ["Title"] = "Edited / title" },
-                new() { ["Edition,=Note"] = "Value,= shared", ["ReadTime"] = "Shared custom field" }));
+                new() { ["Remove"] = null, ["Edition,=Note"] = "Value,= shared", ["ReadTime"] = "Shared custom field" }));
             var catalogBookXml = (string)store.GetBook("reader", editedId).Metadata!["comicBookXml"]!;
             var roundtripRoot = Path.Combine(directory, "roundtrip");
             Directory.CreateDirectory(roundtripRoot);
@@ -148,10 +151,15 @@ public static class ComicExportChecks
                 edited.Stream.Position = 0;
                 using var zip = new ZipArchive(edited.Stream, ZipArchiveMode.Read);
                 Check(edited.FileName == "Edited _ title.cbz", "Export filename was not safely derived from the catalog title.");
-                Check(Encoding.UTF8.GetString(Bytes(zip.GetEntry("ComicInfo.xml")!)).Contains("Edited / title"), "Export ignored shared catalog edits.");
+                var info = XDocument.Parse(Encoding.UTF8.GetString(Bytes(zip.GetEntry("ComicInfo.xml")!))).Root!;
+                Check(info.Element(info.Name.Namespace + "Title")?.Value == "Edited / title"
+                    && info.Element(info.Name.Namespace + "CustomValuesStore") is null
+                    && info.Element(XName.Get("CustomValuesStore", "urn:extension"))?.Value == "extension",
+                    "Export ignored shared edits, leaked stale custom values, or removed extension metadata.");
                 var legacy = XDocument.Parse(Encoding.UTF8.GetString(Bytes(zip.GetEntry("ComicBook.xml")!))).Root!;
                 Check(legacy.Name == "ComicBook" && !legacy.HasAttributes && legacy.Elements().Count() == 1
-                    && legacy.Elements().Single().Name == "CustomValuesStore" && legacy.Descendants().Count() == 1,
+                    && legacy.Elements().Single().Name == "CustomValuesStore" && legacy.Descendants().Count() == 1
+                    && !legacy.Value.Contains("obsolete"),
                     "Custom-value export copied private or unrelated ComicBook fields.");
             }
             Check((string)store.GetBook("reader", editedId).Metadata!["comicBookXml"]! == catalogBookXml,

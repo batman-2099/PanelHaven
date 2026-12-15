@@ -409,9 +409,6 @@ public sealed partial class LibraryStore
         var infoXml = info.ToString(SaveOptions.DisableFormatting);
         if (Encoding.UTF8.GetByteCount(infoXml) > MaxXmlBytes)
             throw new InvalidDataException($"Normalized ComicInfo XML exceeds the {MaxXmlBytes}-byte metadata limit.");
-        string Field(string name) => info.Root!.Element(info.Root.Name.Namespace + name)?.Value ?? "";
-        var title = Field("Title");
-        if (string.IsNullOrWhiteSpace(title)) title = Path.GetFileNameWithoutExtension(path);
         stage = "hashing";
         var hash = ArchiveHash(file, cancellationToken);
         var (location, folder) = SourceLocation(path);
@@ -437,13 +434,11 @@ public sealed partial class LibraryStore
                 book_xml=CASE WHEN books.edited=0 THEN excluded.book_xml ELSE books.book_xml END,page_count=excluded.page_count,
                 file_size=excluded.file_size,modified_ticks=excluded.modified_ticks,
                 availability='available',location=excluded.location,folder=excluded.folder,content_hash=excluded.content_hash
-            """, ("$id", existing ?? Guid.NewGuid().ToString("N")), ("$path", key), ("$title", title),
-            ("$series", Field("Series")), ("$number", Field("Number")), ("$publisher", Field("Publisher")),
-            ("$summary", Field("Summary")), ("$pages", archive.Pages.Count), ("$xml", infoXml),
+            """, ("$id", existing ?? Guid.NewGuid().ToString("N")), ("$path", key),
+            ("$pages", archive.Pages.Count), ("$xml", infoXml),
             ("$legacy", legacy?.ToString(SaveOptions.DisableFormatting)), ("$size", version.Size), ("$ticks", version.Ticks),
-            ("$location", location), ("$folder", folder), ("$hash", hash),
-            ("$writer", Field("Writer")), ("$penciller", Field("Penciller")), ("$genre", Field("Genre")),
-            ("$year", MetadataYear(Field("Year"))));
+            ("$location", location), ("$folder", folder), ("$hash", hash));
+        BindCatalogFields(command, info.Root!, CatalogTitle(info.Root!, path));
         command.Transaction = transaction;
         command.ExecuteNonQuery();
         cancellationToken.ThrowIfCancellationRequested();

@@ -84,11 +84,7 @@ public static class ServerSettingsEndpoints
         }).RequireRateLimiting("password");
         api.MapPost("/relocate", async (ServerRelocationRequest request, ServerSettings store, ServerHost host) =>
         {
-            if (store.Document.PendingDataPath is not null)
-                throw new InvalidOperationException("A data relocation is already pending. Restart before requesting another move.");
-            DataRelocation.Validate(store.Document, request.Destination, store.Path);
-            store.Save(store.Document with { Revision = store.Document.Revision + 1,
-                PendingDataPath = request.Destination, RelocationError = null });
+            store.QueueRelocation(request.Destination);
             return Results.Ok(await Snapshot(store, host));
         }).RequireRateLimiting("password");
         api.MapPost("/restart", async (ServerSettingsMutation request, HttpContext context, ServerHost host) =>

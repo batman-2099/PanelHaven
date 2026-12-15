@@ -93,6 +93,14 @@ def configuration():
     return command, data, root, keep
 
 
+def flush_directory(directory):
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def main():
     os.umask(0o077)
     options = configuration()
@@ -117,19 +125,23 @@ def main():
         destination.mkdir(mode=0o700)
         subprocess.run([*command, "--DataPath", str(data),
                         "--backup-live", str(destination / "snapshot")], check=True)
-        with (destination / ".complete").open("x") as marker:
-            marker.write(MARKER)
-            marker.flush()
-            os.fsync(marker.fileno())
-        if not owned_backup(destination):
-            raise RuntimeError("Unexpected backup layout; retention was not run.")
-        # Publish the marker and snapshot container durably before deleting any recovery point.
-        for directory in (destination, root, root.parent):
-            descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+        flush_directory(root.parent)
+        flush_directory(root)
+        complete = destination / ".complete"
+        marker = complete.open("x")
+        try:
+            with marker:
+                marker.write(MARKER)
+                marker.flush()
+                os.fsync(marker.fileno())
+            if not owned_backup(destination):
+                raise RuntimeError("Unexpected backup layout; retention was not run.")
+            flush_directory(destination)
+        except (OSError, RuntimeError):
+            # A later run must not prune a known-good backup in favor of this one.
+            complete.unlink()
+            flush_directory(destination)
+            raise
         backups = sorted(p for p in root.iterdir() if owned_backup(p))
         # Always retain this successful snapshot, even if the wall clock moved backward.
         older = [p for p in backups if p != destination]

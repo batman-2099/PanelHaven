@@ -137,8 +137,7 @@ public sealed partial class LibraryStore
         using (var transaction = db.BeginTransaction(deferred: true))
             update = StageMetadata(db, transaction, new([id], metadata.Fields.ToDictionary(pair => pair.Key, pair => (string?)pair.Value)), out _).Single();
         var replacements = IntakeMetadataReplacements(archive, catalog, update, cancellationToken);
-        var desired = ParseXml(update.Xml, "ComicInfo");
-        string Field(string name) => desired.Root!.Element(desired.Root.Name.Namespace + name)?.Value.Trim() ?? "";
+        string Field(string name) => update.Root.Element(update.Root.Name.Namespace + name)?.Value.Trim() ?? "";
         var series = IntakeComponent(Field("Series"), "Unknown Series");
         var publisher = IntakeComponent(Field("Publisher"), "Unknown Publisher");
         var year = Field("Year");
@@ -173,11 +172,10 @@ public sealed partial class LibraryStore
         MetadataUpdate update, CancellationToken cancellationToken)
     {
         var embedded = archive.ReadMetadata(cancellationToken);
-        var desired = ParseXml(update.Xml, "ComicInfo");
-        var info = embedded.Info is null ? new XDocument(desired) : ReadXml(embedded.Info, "ComicInfo", cancellationToken);
+        var info = embedded.Info is null ? new XDocument(update.Root.Document!) : ReadXml(embedded.Info, "ComicInfo", cancellationToken);
         var desiredBook = update.BookXml is null ? null : ParseXml(update.BookXml, "ComicBook");
         var book = embedded.Book is null ? desiredBook : ReadXml(embedded.Book, "ComicBook", cancellationToken);
-        MergeEmbeddedMetadata(info.Root!, book?.Root, desired.Root!, desiredBook?.Root,
+        MergeEmbeddedMetadata(info.Root!, book?.Root, update.Root, desiredBook?.Root,
             catalog.PageEdits, catalog.PageCount, archive.Pages.Count, embedded.Info is null);
         var replacements = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         { ["ComicInfo.xml"] = Encoding.UTF8.GetBytes(SerializeMetadata(info)) };
@@ -448,17 +446,15 @@ public sealed partial class LibraryStore
         var order = ReadPageOrderCatalog(db, transaction, row.BookId);
         var version = ReadSourceVersion(FileOperationRootFor(row.Destination), row.Destination);
         var (location, folder) = SourceLocation(row.Destination);
-        string Field(string name) => metadata.Root.Element(metadata.Root.Name.Namespace + name)?.Value ?? "";
         using var command = Command(db, """
             UPDATE books SET path=$path,file_size=$size,modified_ticks=$ticks,content_hash=$hash,
                 title=$title,series=$series,number=$number,publisher=$publisher,summary=$summary,info_xml=$xml,book_xml=$book,
                 writer=$writer,penciller=$penciller,genre=$genre,year=$year,edited=1,location=$location,folder=$folder,
                 availability='unavailable' WHERE id=$id;
             """, ("$id", row.BookId), ("$path", PathKey(row.Destination)), ("$size", version.Size), ("$ticks", version.Ticks),
-            ("$hash", row.OutputHash), ("$title", metadata.Title), ("$series", Field("Series")), ("$number", Field("Number")),
-            ("$publisher", Field("Publisher")), ("$summary", Field("Summary")), ("$xml", metadata.Xml), ("$book", metadata.BookXml),
-            ("$writer", Field("Writer")), ("$penciller", Field("Penciller")), ("$genre", Field("Genre")), ("$year", MetadataYear(Field("Year"))),
+            ("$hash", row.OutputHash), ("$xml", metadata.Xml), ("$book", metadata.BookXml),
             ("$location", location), ("$folder", folder));
+        BindCatalogFields(command, metadata.Root, metadata.Title);
         command.Transaction = transaction;
         if (command.ExecuteNonQuery() != 1) throw new FileOperationConflictException();
         // The physical page names and bytes are unchanged; carry the permutation across the source-hash trigger.

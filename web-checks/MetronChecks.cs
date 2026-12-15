@@ -101,7 +101,7 @@ internal static class MetronChecks
         }
         var matching = new Handler(request => request.RequestUri!.AbsolutePath switch
         {
-            "/api/issue/" => Json(new { count = 7, results = Enumerable.Range(1, 7).Select(id => new {
+            "/api/issue/" => Json(new { count = 8, results = Enumerable.Range(1, 7).Append(7).Select(id => new {
                 id, series = new { id, name = "Example", volume = 1, year_began = 2020 + id },
                 number = "15", cover_date = "2026-11-04" }) }),
             "/api/issue/7/" => Json(new { id = 7, series = new { id = 7, name = "Example", year_began = 2027 },
@@ -114,7 +114,7 @@ internal static class MetronChecks
             var matches = await provider.MatchIntakeAsync(hints);
             Check(matches.Candidates.Select(candidate => candidate.IssueId).SequenceEqual(new[] { 7, 6, 5, 4, 3 })
                 && matches.Candidates.All(candidate => candidate.Publisher == "") && matching.Calls == 1,
-                "One issue search must rank all candidates and return only the best five without publisher enrichment.");
+                "One issue search must return the best five distinct candidates without publisher enrichment.");
             var otherPublisher = await provider.MatchIntakeAsync(hints with { Publisher = "Other publisher" });
             Check(matches.Candidates.SequenceEqual(otherPublisher.Candidates) && matching.Calls == 1,
                 "An unavailable publisher influenced ranking or repeated matching bypassed the cache.");

@@ -195,6 +195,18 @@ public static class BulkFileOperationChecks
             foreach (var operation in moved.Completed) MoveBack(operation);
             Check(store.ScanAsync(default).GetAwaiter().GetResult().Added == 0, "Return moves split catalog identities.");
 
+            // Row one's commit invalidates row two's page count after the whole batch passed preflight.
+            Sql($"CREATE TRIGGER change_bulk_count AFTER UPDATE OF path ON books WHEN OLD.id='{ids[0]}' BEGIN UPDATE books SET page_count=page_count+1 WHERE id='{ids[1]}'; END");
+            var stale = Apply(Preview(drafts));
+            Check(stale.Completed.Single().BookId == ids[0] && stale.FailedBookId == ids[1] && stale.NotAttempted.SequenceEqual([ids[2]])
+                && File.ReadAllBytes(Path.Combine(root, "Publisher", "Series", "book2.cbz")).SequenceEqual(original[1])
+                && !File.Exists(Path.Combine(target, "Publisher", "Series", "moved2.cbz"))
+                && (long)Sql("SELECT COUNT(*) FROM file_operations")! == 0,
+                "Bulk apply reused archive validation after the catalog page count changed.");
+            Check(!Preview([drafts[1]]).CanApply, "Fresh bulk preflight ignored a mismatched archive page count.");
+            Sql($"DROP TRIGGER change_bulk_count; UPDATE books SET page_count=page_count-1 WHERE id='{ids[1]}'");
+            MoveBack(stale.Completed.Single());
+
             // Fail row two after row one commits, and retain its pending journal by refusing finalization.
             Sql($"CREATE TRIGGER fail_bulk_move BEFORE UPDATE OF path ON books WHEN OLD.id='{ids[1]}' BEGIN SELECT RAISE(ABORT,'injected'); END");
             Sql($"CREATE TRIGGER fail_bulk_finish BEFORE DELETE ON file_operations WHEN OLD.book_id='{ids[1]}' BEGIN SELECT RAISE(ABORT,'injected'); END");

@@ -86,15 +86,16 @@
   try {
     window.confirm = () => { throw new Error("Accept must process directly without a browser confirmation."); };
     $("clear-selection").click();
-    $("search").value = "";
-    $("reading-list").value = "";
-    $("publisher").value = $("book-rating").value = "";
-    $("book-status").value = $("book-availability").value = "all";
-    $("group-by").value = "none";
-    $("stack-by").value = "none";
-    $("library-location").value = area;
-    change("library-location");
-    await waitFor(() => location.hash === route && $("books").getAttribute("aria-busy") !== "true" && document.querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`));
+    const openArea = async locationName => {
+      $("browse-menu").open = true;
+      $("browse-nav").querySelector(`[data-area="${locationName}"]`).click();
+      await waitFor(() => history.state?.catalog?.location === locationName && !$("books").hasAttribute("aria-busy"));
+      $("group-by").value = "none";
+      $("stack-by").value = "none";
+      change("stack-by");
+      await waitFor(() => !$("books").hasAttribute("aria-busy") && document.querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`));
+    };
+    await openArea(area);
     if (area === "unsorted") {
       $("process-unsorted").click();
       await waitFor(() => $("intake-dialog").open && !$("intake-hints").disabled);
@@ -196,10 +197,17 @@
     close("details-dialog");
     $("close-reader").click();
     await waitFor(() => !$("library-view").hidden);
-    $("library-location").value = destinationLocation;
-    change("library-location");
-    await waitFor(() => !$("library-view").hidden && $("books").getAttribute("aria-busy") !== "true" && document.querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`));
-    document.querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`).click();
+    await openArea(destinationLocation);
+    const selected = document.querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`);
+    selected.click();
+    selected.closest(".book-card").querySelector(".book-details").click();
+    await waitFor(() => $("details-dialog").open && !$("intake-history").hidden);
+    $("intake-history").click();
+    await waitFor(() => $("intake-dialog").open && !$("intake-refresh").disabled);
+    assert(selected.checked && $("selection-count").textContent.startsWith("1 "), "Opening previous processing history cleared selection.");
+    close("intake-dialog");
+    await waitFor(() => !$("intake-dialog").open);
+    close("details-dialog");
     $("process-selected").click();
     await waitFor(() => $("intake-dialog").open && !$("intake-hints").disabled);
     assert($("intake-outcome").textContent.startsWith("Previous operation:") && $("selection-count").textContent.startsWith("1 "),

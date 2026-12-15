@@ -23,7 +23,7 @@
   const originalFetch = window.fetch;
   let catalogRequests = 0, list = null, hideBook = null, orderWrites = 0, scanRevision = null;
   assert(window.panelHavenLibraryNavigationCheck?.disposable === true, 'Disposable server required.');
-  assert(!$('library-view').hidden && $('library-location').value === 'library' && $('book-status').value === 'all' && !document.querySelector('dialog[open]'),
+  assert(!$('library-view').hidden && history.state?.catalog?.location === 'library' && $('book-status').value === 'all' && !document.querySelector('dialog[open]'),
     'Start on an unfiltered Library page.');
   await waitFor(idle);
   await change('group-by', 'none');
@@ -59,18 +59,20 @@
     }
     $('refresh-library').click(); await waitFor(idle);
     await change('stack-by', 'series');
-    const group = $('books').querySelector('[data-library-focus]');
+    const group = $('books').querySelector('.group-card .cover-button');
     assert(group, 'A catalog group is required.');
     const groupKey = group.dataset.libraryFocus;
     const originSort = $('book-sort').value;
     group.focus(); group.click(); await waitFor(idle);
+    const groupMembers = () => [...$('books').querySelectorAll('[data-book-id]')].map(input => input.dataset.bookId).sort().join();
+    const members = groupMembers();
     await change('book-sort', 'number');
     history.back();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement.dataset.libraryFocus === groupKey);
     assert($('book-sort').value === originSort, 'Browser Back retained the series sort instead of the originating view.');
     history.forward();
     await waitFor(() => idle() && !$('group-navigation').hidden);
-    assert($('book-sort').value === 'number' && $('group-label').textContent === groupKey.slice('group:'.length),
+    assert($('book-sort').value === 'number' && members && groupMembers() === members,
       'Browser Forward lost the series or its changed sort.');
     $('back-to-groups').click();
     await waitFor(() => idle() && document.activeElement.dataset.libraryFocus === groupKey);
@@ -80,7 +82,7 @@
     $('settings-catalog-back').click();
     await waitFor(() => idle() && !$('library-view').hidden && document.activeElement.dataset.libraryFocus === groupKey);
     await change('stack-by', 'none');
-    const readable = [...$('books').querySelectorAll('[data-library-focus]')].find(button => !button.closest('.book-card').querySelector('.book-availability'));
+    const readable = [...$('books').querySelectorAll('.cover-button')].find(button => !button.closest('.book-card').querySelector('.book-availability'));
     assert(readable, 'A readable Library comicbook is required.');
     const bookKey = readable.dataset.libraryFocus;
     readable.focus(); readable.click();
@@ -89,7 +91,7 @@
     await waitFor(() => idle() && !$('library-view').hidden && document.activeElement.dataset.libraryFocus === bookKey);
     document.activeElement.click();
     await waitFor(() => !$('reader-view').hidden && !$('reader-details').disabled);
-    hideBook = bookKey.slice('book:'.length);
+    hideBook = readable.closest('.book-card').querySelector('[data-book-id]').dataset.bookId;
     $('close-reader').click();
     await waitFor(() => idle() && !$('library-view').hidden && document.activeElement === $('library-title'));
     hideBook = null;

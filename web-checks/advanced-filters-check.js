@@ -45,7 +45,7 @@
   const requests = [];
   let failFields = false, failPreview = false, failSave = false;
   assert(window.panelHavenAdvancedFilterDisposable === true, 'Set panelHavenAdvancedFilterDisposable=true only in a disposable fixture; this check saves a real smart list.');
-  assert(!$('library-view').hidden && $('library-location').value === 'library' && $('group-navigation').hidden && !document.querySelector('dialog[open]'), 'Start at an idle Library root.');
+  assert(!$('library-view').hidden && history.state?.catalog?.location === 'library' && $('group-navigation').hidden && !document.querySelector('dialog[open]'), 'Start at an idle Library root.');
   window.fetch = async (input, options) => {
     const url = String(input);
     requests.push({ url, method: options?.method || 'GET', body: options?.body });
@@ -118,11 +118,12 @@
       $('back-to-groups').click(); await waitFor(() => idle() && history.state.catalog.groupKey === null);
       assert(JSON.stringify(history.state.catalog.advancedFilter) === JSON.stringify(applied), 'Returning to stacks lost filters.');
     }
-    const arrangement = ['library-location', 'group-by', 'stack-by', 'book-sort', 'sort-direction', 'page-size'].map(id => [id, $(id).value]);
+    const area = history.state.catalog.location;
+    const arrangement = ['group-by', 'stack-by', 'book-sort', 'sort-direction', 'page-size'].map(id => [id, $(id).value]);
     change($('book-rating'), '0'); await waitFor(idle);
     await clear();
     assert(!history.state.catalog.advancedFilter && $('book-rating').value === '' && $('book-status').value === 'all' && !$('search').value && !$('reading-list').value, 'Clear did not clear actual catalog filters.');
-    assert(arrangement.every(([id, value]) => $(id).value === value), 'Clear changed location or display choices.');
+    assert(history.state.catalog.location === area && arrangement.every(([id, value]) => $(id).value === value), 'Clear changed location or display choices.');
     history.back();
     await waitFor(() => history.state?.catalog?.advancedFilter && $('book-rating').value === '0' && !$('library-view').hidden && idle());
     assert(JSON.stringify(history.state.catalog.advancedFilter) === JSON.stringify(applied) && $('book-rating').value === '0', 'Browser Back did not restore advanced and basic filters.');
@@ -149,7 +150,12 @@
     assert(saved?.kind === 'smart' && (saved.folderId || '') === folder && JSON.stringify(saved.rules) === JSON.stringify(applied.rules), 'Saved smart list differs from the advanced-rule draft.');
     assert($('book-rating').value === '0' && !$('reading-list').value && JSON.stringify(history.state.catalog.advancedFilter) === JSON.stringify(applied), 'Save-as-list changed current catalog filters.');
     change($('book-status'), 'on-deck'); await waitFor(idle);
-    assert($('edit-advanced-filters').disabled && !history.state.catalog.advancedFilter && $('reading-status-hint').textContent.includes('clears'), 'Discovery feed silently retained unsupported filters.');
+    assert($('edit-advanced-filters').disabled && !history.state.catalog.advancedFilter && $('return-to-browse').checkVisibility(),
+      'Discovery must suspend advanced filters and offer a return to browsing.');
+    $('return-to-browse').click();
+    await waitFor(() => idle() && !$('edit-advanced-filters').disabled);
+    assert(JSON.stringify(history.state.catalog.advancedFilter) === JSON.stringify(applied) && $('book-rating').value === '0',
+      'Returning from discovery lost advanced or basic filters.');
     await clear();
     await open();
     const cancel = new Event('cancel', { cancelable: true });

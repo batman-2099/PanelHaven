@@ -65,6 +65,16 @@ public static class KavitaImportChecks
                 && preview.Entries.Single(entry => entry.Source.Contains(':')).Status == "unmatched",
                 "Kavita suffix disambiguation or unsupported filename safety failed.");
             Check(!store.GetBook(alice, foo).Started && !store.GetBook(alice, partial).Started, "Preview mutated private progress.");
+            var archivedOnly = new LibraryStore(database, [], archived);
+            using (var stream = new MemoryStream(backup, writable: false))
+            {
+                var restricted = await archivedOnly.PreviewKavitaImportAsync(alice, stream, 1);
+                Check(restricted.AlreadyReadBooks == 1 && restricted.ReadyBooks == 0 && restricted.AmbiguousFiles == 0
+                    && restricted.Entries.All(entry => entry.BookId == bar || entry.Status == "unmatched"),
+                    "Removed library roots contributed Kavita matches or ambiguous candidates.");
+                stream.Position = 0;
+                await Expect(409, () => archivedOnly.ApplyKavitaImportAsync(alice, stream, 1, preview.Revision!));
+            }
             await Expect(409, () => Apply(backup, preview.Revision!, bob));
             store.SaveProgress(alice, foo, new(0, false));
             await Expect(409, () => Apply(backup, preview.Revision!));

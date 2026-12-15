@@ -238,6 +238,8 @@ public static class ListChecks
                 Sql("UPDATE books SET info_xml=replace(info_xml,'</ComicInfo>','<Volume>2</Volume></ComicInfo>') WHERE id=$id",
                     ("$id", byTitle[title]));
             Check(Matches("HasMissingIssues", "equals", "yes") == 4, "A real gap within one volume was lost.");
+            Check(advanced.ListBooks("alice", "Annual", advancedFilter: Rules(new ListRule("HasMissingIssues", "notEquals", "no")))
+                .Items.Single().Id == byTitle["Annual"], "Search narrowed the owned issues used for gap detection.");
             Check(Matches("HasMissingIssues", "equals", "yes", location: "archived") == 2
                 && Matches("HasMissingIssues", "equals", "no", location: "unsorted") == 1, "Series gaps mixed catalog areas.");
             foreach (var special in new[] { "1.5", "-1", "2147483648", "Annual", "02" })

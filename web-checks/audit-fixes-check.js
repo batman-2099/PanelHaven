@@ -98,7 +98,9 @@
     $('clear-selection').click();
     $('clear-filters').click();
     await waitFor(idle);
-    await change('library-location', 'library');
+    $('browse-menu').open = true;
+    $('browse-nav').querySelector('[data-area="library"]').click();
+    await waitFor(() => idle() && $('browse-nav').querySelector('[data-area="library"][aria-current="page"]'));
     await change('group-by', 'none');
     await change('stack-by', 'none');
     const fixture = $('books').querySelector(`[data-book-id="${CSS.escape(config.bookId)}"]`);

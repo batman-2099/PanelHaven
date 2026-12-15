@@ -20,15 +20,23 @@
     await waitFor(idle);
   };
   const kinds = ['on-deck', 'recently-updated', 'newly-added'];
-  const cards = () => [...$('books').querySelectorAll('[data-library-focus]')];
+  const cards = () => [...$('books').querySelectorAll('.cover-button')];
+  const bookIds = () => [...$('books').querySelectorAll('[data-book-id]')].map(input => input.dataset.bookId);
+  const chooseArea = async area => {
+    $('browse-menu').open = true;
+    $('browse-nav').querySelector(`[data-area="${area}"]`).click();
+    await waitFor(() => idle() && $('browse-nav').querySelector(`[data-area="${area}"][aria-current="page"]`));
+  };
   const checkPage = async page => {
     const size = Number($('page-size').value), kind = $('book-status').value;
     const response = await fetch(`/api/series-shelf?kind=${kind}&page=${page}&pageSize=${size}`);
     assert(response.ok, `Could not read ${kind}.`);
     const result = await response.json();
     assert(result.page === page && result.pageSize === size, 'API page or page size differs from the selected page.');
-    assert(JSON.stringify(cards().map(button => button.dataset.libraryFocus)) ===
-      JSON.stringify(result.items.map(item => `group:${item.key}`)), `${kind}: main-grid order or exact keys differ from the API.`);
+    assert(cards().length === result.items.length && cards().every((button, i) =>
+      button.closest('.group-card').querySelector('h2').textContent === result.items[i].label &&
+      (!result.items[i].coverId || button.querySelector('img')?.src.endsWith(`/books/${result.items[i].coverId}/thumbnail`))),
+      `${kind}: main-grid labels, covers or order differ from the API.`);
     assert($('library-page').textContent === `Page ${page} of ${Math.max(1, Math.ceil(result.total / size))}` &&
       $('library-page-bottom').textContent === $('library-page').textContent, 'Common pagers disagree with the API.');
     assert(cards().every((button, index) => button.closest('.group-card').querySelector('progress')?.value === result.items[index].completionPercent),
@@ -36,11 +44,11 @@
     return result;
   };
   assert(window.panelHavenSeriesViewsCheck?.disposable === true, 'Disposable server required.');
-  assert(!$('library-view').hidden && $('library-location').value === 'library' && $('book-status').value === 'all' && !document.querySelector('dialog[open]'),
+  assert(!$('library-view').hidden && history.state?.catalog?.location === 'library' && $('book-status').value === 'all' && !document.querySelector('dialog[open]'),
     'Start on an idle, unfiltered Library page.');
   await waitFor(idle);
-  assert(kinds.every(kind => $('book-status').querySelector(`option[value="${kind}"][data-series-view]`)) && $('reading-list').size > 1,
-    'Three series status options and expanded reading lists are required.');
+  assert(kinds.every(kind => $('book-status').querySelector(`option[value="${kind}"][data-series-view]`)),
+    'Three series status options are required.');
   await change('page-size', '24');
   await change('group-by', 'none');
   await change('stack-by', 'none');
@@ -62,19 +70,20 @@
     assert(first.total > 24 && !$('next-books').disabled, `${kind} needs at least 25 eligible fixture series.`);
     $('next-books').click();
     await waitFor(idle);
-    await checkPage(2);
+    const { key, volume } = (await checkPage(2)).items[0];
     const cover = cards()[0], focusKey = cover.dataset.libraryFocus;
-    const key = focusKey.slice('group:'.length), savedPage = $('library-page').textContent;
+    const savedPage = $('library-page').textContent;
     cover.focus(); cover.click();
     await waitFor(() => !$('group-navigation').hidden && idle());
     assert($('group-label').textContent === key && $('book-status').value === kind && $('group-by').value === 'none' && $('stack-by').value === 'series',
       'Series view did not open the exact group or retain its mode.');
     assert($('book-sort').value === 'number' && $('sort-direction').value === 'asc', 'Series issues did not use ascending issue order.');
     assert(!$('book-sort').disabled && !$('sort-direction').disabled, 'Opened series did not enable Arrange controls.');
-    const response = await fetch(`/api/books?${new URLSearchParams({ location: 'library', groupBy: 'series', groupKey: key, status: 'all', sort: 'number', direction: 'asc', page: '1', pageSize: $('page-size').value })}`);
+    const response = await fetch(`/api/books?${new URLSearchParams({ location: 'library', groupBy: 'series', groupKey: key, groupVolume: volume ?? -1, status: 'all', sort: 'number', direction: 'asc', page: '1', pageSize: $('page-size').value })}`);
     assert(response.ok, 'Could not read the opened series.');
     const books = await response.json();
-    assert(JSON.stringify(cards().map(button => button.dataset.libraryFocus)) === JSON.stringify(books.items.map(book => `book:${book.id}`)),
+    const expected = JSON.stringify(books.items.map(book => book.id));
+    assert(books.items.length && JSON.stringify(bookIds()) === expected,
       'Opened series order or membership differs from the real books API.');
     history.back();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement?.dataset.libraryFocus === focusKey);
@@ -83,8 +92,7 @@
     await checkPage(2);
     history.forward();
     await waitFor(() => idle() && !$('group-navigation').hidden && $('group-label').textContent === key);
-    assert($('book-status').value === kind && JSON.stringify(cards().map(button => button.dataset.libraryFocus)) ===
-      JSON.stringify(books.items.map(book => `book:${book.id}`)), 'Browser Forward did not reopen the same series.');
+    assert($('book-status').value === kind && JSON.stringify(bookIds()) === expected, 'Browser Forward did not reopen the same series.');
     $('back-to-groups').click();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement?.dataset.libraryFocus === focusKey);
     assert($('library-page').textContent === savedPage, 'Back to groups lost the saved series page.');
@@ -106,12 +114,10 @@
     'Series mode retained conflicting book filters.');
   await checkPage(1);
   for (const area of ['archived', 'unsorted']) {
-    await change('library-location', area);
-    await waitFor(() => location.hash === (area === 'unsorted' ? '#unsorted' : '#library') && idle());
+    await chooseArea(area);
     assert($('book-status').value === 'all' && kinds.every(kind => $('book-status').querySelector(`option[value="${kind}"]`).disabled),
       'Leaving Library retained a series mode or enabled unsupported options.');
-    await change('library-location', 'library');
-    await waitFor(() => location.hash === '#library' && idle());
+    await chooseArea('library');
     assert(kinds.every(kind => !$('book-status').querySelector(`option[value="${kind}"]`).disabled), 'Returning to Library did not enable series modes.');
     await change('book-status', 'newly-added');
   }

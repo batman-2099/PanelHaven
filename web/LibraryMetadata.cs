@@ -72,7 +72,6 @@ public sealed partial class LibraryStore
         }
         if (backfill)
         {
-            // ponytail: one migration pass projects four scalars; smart queries never parse XML.
             command.CommandText = "SELECT id,info_xml FROM books";
             using var reader = command.ExecuteReader();
             using var update = Command(db, "UPDATE books SET writer=$writer,penciller=$penciller,genre=$genre,year=$year WHERE id=$id",
@@ -118,6 +117,27 @@ public sealed partial class LibraryStore
     private static int? MetadataYear(string value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) && year is >= 0 and <= 9999
             ? year : null;
+
+    private static string CatalogTitle(XElement root, string path)
+    {
+        var title = root.Element(root.Name.Namespace + "Title")?.Value;
+        return string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(path) : title;
+    }
+
+    private static void BindCatalogFields(SqliteCommand command, XElement root, string title)
+    {
+        string Field(string name) => root.Element(root.Name.Namespace + name)?.Value ?? "";
+        var parameters = command.Parameters;
+        parameters.AddWithValue("$title", title);
+        parameters.AddWithValue("$series", Field("Series"));
+        parameters.AddWithValue("$number", Field("Number"));
+        parameters.AddWithValue("$publisher", Field("Publisher"));
+        parameters.AddWithValue("$summary", Field("Summary"));
+        parameters.AddWithValue("$writer", Field("Writer"));
+        parameters.AddWithValue("$penciller", Field("Penciller"));
+        parameters.AddWithValue("$genre", Field("Genre"));
+        parameters.AddWithValue("$year", (object?)MetadataYear(Field("Year")) ?? DBNull.Value);
+    }
 
     public BookMetadata GetMetadata(string id)
     {
@@ -191,14 +211,11 @@ public sealed partial class LibraryStore
         foreach (var update in updates)
         {
             if (update.Preview.Changes.Count == 0) continue;
-            string Field(string name) => update.Root.Element(update.Root.Name.Namespace + name)?.Value ?? "";
             using var command = Command(db, """
                 UPDATE books SET title=$title,series=$series,number=$number,publisher=$publisher,summary=$summary,
                     info_xml=$xml,book_xml=$book,writer=$writer,penciller=$penciller,genre=$genre,year=$year,edited=1 WHERE id=$id
-                """, ("$id", update.Id), ("$title", update.Title), ("$series", Field("Series")),
-                ("$number", Field("Number")), ("$publisher", Field("Publisher")), ("$summary", Field("Summary")),
-                ("$xml", update.Xml), ("$book", update.BookXml), ("$writer", Field("Writer")),
-                ("$penciller", Field("Penciller")), ("$genre", Field("Genre")), ("$year", MetadataYear(Field("Year"))));
+                """, ("$id", update.Id), ("$xml", update.Xml), ("$book", update.BookXml));
+            BindCatalogFields(command, update.Root, update.Title);
             command.Transaction = transaction;
             command.ExecuteNonQuery();
         }
@@ -342,9 +359,7 @@ public sealed partial class LibraryStore
                 PatchScalar(bookRoot, "CustomValuesStore", string.Join(',', tokens));
                 bookXml = SerializeMetadata(book);
             }
-            var title = root.Element(root.Name.Namespace + "Title")?.Value ?? "";
-            if (string.IsNullOrWhiteSpace(title)) title = Path.GetFileNameWithoutExtension(path);
-            updates.Add(new(id, title, root, changes.Count == 0 ? xml : SerializeMetadata(info), bookXml,
+            updates.Add(new(id, CatalogTitle(root, path), root, changes.Count == 0 ? xml : SerializeMetadata(info), bookXml,
                 new(id, originalTitle, changes)));
         }
         return updates;

@@ -58,6 +58,11 @@ internal static class ServerSettingsChecks
             Reject<ArgumentException>(() => restarted.Update(1, reduced, null, false, null, false, "\n"));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { DataPath = Path.Combine(directory, "other") }, null, false, null, false));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { KnownProxies = ["127.0.0.1"] }, null, false, null, false));
+            Reject<ArgumentException>(() => restarted.Update(1, reduced with { AllowedHosts = ["*"] }, null, false, null, false));
+            Reject<ArgumentException>(() => restarted.Update(1, reduced with
+            {
+                RequireHttps = true, AllowedHosts = ["localhost"], KnownProxies = ["::ffff:0.0.0.0"]
+            }, null, false, null, false));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { Urls = ["http://localhost:0"] }, null, false, null, false));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { Urls = ["https://localhost:5099"] }, null, false, null, false));
             Reject<ArgumentException>(() => restarted.Update(1, reduced with { Backup = reduced.Backup with { Keep = 0 } }, null, false, null, false));
@@ -108,12 +113,6 @@ internal static class ServerSettingsChecks
             cleared.Apply(clearedConfiguration);
             cleared.Update(6, cleared.Document.Settings with { UnsortedPath = null }, null, false, null, false);
             Check(cleared.RestartRequired, "Clearing a special root did not require restart.");
-            foreach (var flag in new[] { "backup", "backup-live", "restore", "relocate-from", "relocate-to", "apply-relocation" })
-            {
-                using var maintenance = Configuration();
-                maintenance[flag] = "requested";
-                Check(ServerSettings.IsMaintenance(maintenance), "Maintenance command did not bypass managed settings: " + flag);
-            }
             Reject<JsonException>(() => JsonSerializer.Deserialize<SaveServerSettingsRequest>("{\"currentPassword\":\"secret\"}", json));
             Reject<JsonException>(() => JsonSerializer.Deserialize<ServerStartupRequest>("{\"expectedRevision\":1,\"enabled\":true,\"command\":\"arbitrary\"}", json));
             Reject<JsonException>(() => JsonSerializer.Deserialize<ServerStartupRequest>("{\"expectedRevision\":\"1\",\"enabled\":true}", json));

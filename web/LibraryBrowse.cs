@@ -47,7 +47,8 @@ public sealed partial class LibraryStore
             order = sectionColumn + " COLLATE NOCASE," + sectionColumn + "," + order;
         using var command = Command(db, "");
         command.Transaction = transaction;
-        var filter = BrowseFilter(command, user, query, status, publisher, availability, list, rating, location, advancedFilter);
+        var area = LocationFilter(command, location);
+        var filter = BrowseFilter(command, user, query, status, publisher, availability, list, rating, area, advancedFilter);
         if (groupKey is not null)
         {
             filter += " AND " + groupColumn + "=$groupKey";
@@ -67,10 +68,13 @@ public sealed partial class LibraryStore
         }
         var result = ReadBookPage(command, filter, order, page, pageSize, sectionBy, sectionColumn);
         if (groupBy == "series" && !string.IsNullOrWhiteSpace(groupKey) && result.Items.Count > 0)
-            foreach (var (_, gap) in ReadMissingIssues(db, transaction, location, groupKey,
-                sort == "number" && direction == "desc"))
+        {
+            // Prefer visible variants in display order, but keep filtered-out numbers as gap bounds.
+            var variantOrder = sort == "number" ? $"(b.id IN (SELECT b.id{filter})) DESC,{order}," : "";
+            foreach (var (_, gap) in ReadMissingIssues(command, area, groupKey, sort == "number" && direction == "desc", variantOrder))
                 if (result.Items.Exists(book => book.Id == gap.BeforeBookId))
                     result.MissingIssues.Add(gap);
+        }
         transaction.Commit();
         return result;
     }
@@ -114,15 +118,13 @@ public sealed partial class LibraryStore
         int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
             System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : null;
 
-    private IEnumerable<(string Series, MissingIssue Gap)> ReadMissingIssues(SqliteConnection db,
-        SqliteTransaction transaction, string location, string? series = null, bool descending = false, bool? ignored = null)
+    private static IEnumerable<(string Series, MissingIssue Gap)> ReadMissingIssues(SqliteCommand command,
+        string area, string? series = null, bool descending = false, string variantOrder = "", bool? ignored = null)
     {
-        using var command = Command(db, "");
-        command.Transaction = transaction;
-        command.CommandText = "SELECT b.series,b.id,b.number,metadata_scalar(b.info_xml,'Volume') AS volume FROM books b WHERE "
-            + LocationFilter(command, location) + (series is null ? "" : " AND b.series=$series")
+        command.CommandText = $"SELECT b.series,b.id,b.number,{VolumeColumn} AS volume FROM books b WHERE "
+            + area + (series is null ? "" : " AND b.series=$series")
             + (ignored is null ? "" : " AND EXISTS(SELECT 1 FROM ignored_missing_issue_series i WHERE i.series=b.series)=$ignored")
-            + " ORDER BY b.series,volume,b.id";
+            + " ORDER BY b.series,volume," + variantOrder + "b.id";
         if (series is not null) command.Parameters.AddWithValue("$series", series);
         if (ignored is not null) command.Parameters.AddWithValue("$ignored", ignored.Value);
         using var reader = command.ExecuteReader();
@@ -211,7 +213,7 @@ public sealed partial class LibraryStore
             order = sectionColumn + " COLLATE NOCASE," + sectionColumn + "," + order;
         using var command = Command(db, "");
         command.Transaction = transaction;
-        var filter = BrowseFilter(command, user, query, status, publisher, availability, list, rating, location, advancedFilter);
+        var filter = BrowseFilter(command, user, query, status, publisher, availability, list, rating, LocationFilter(command, location), advancedFilter);
         if (sectionKey is not null)
         {
             filter += " AND " + sectionColumn + "=$sectionKey";
@@ -352,7 +354,7 @@ public sealed partial class LibraryStore
     };
 
     private string BrowseFilter(SqliteCommand command, string user, string? query, string status,
-        string? publisher, string availability, NativeList? list, int? rating, string location, SmartListPreview? advancedFilter)
+        string? publisher, string availability, NativeList? list, int? rating, string area, SmartListPreview? advancedFilter)
     {
         if (query?.Length > 2000) throw new ArgumentException("Search is too long.");
         if (publisher?.Length > 2000) throw new ArgumentException("Publisher is too long.");
@@ -368,7 +370,7 @@ public sealed partial class LibraryStore
         var filter = BookFrom + """
             WHERE ($q='' OR instr(lower(b.title || ' ' || b.series || ' ' || b.number || ' ' || b.publisher || ' ' || b.summary),lower($q))>0)
             AND (
-            """ + progressFilter + ") AND " + LocationFilter(command, location);
+            """ + progressFilter + ") AND " + area;
         command.Parameters.AddWithValue("$user", user);
         command.Parameters.AddWithValue("$q", query?.Trim() ?? "");
         if (!string.IsNullOrEmpty(publisher))
@@ -386,16 +388,16 @@ public sealed partial class LibraryStore
             filter += " AND COALESCE(r.rating,0)=$rating";
             command.Parameters.AddWithValue("$rating", rating.Value);
         }
-        if (list is not null) filter += " AND " + ListMembershipFilter(command, list);
+        if (list is not null) filter += " AND " + ListMembershipFilter(command, list, area);
         if (advancedFilter is not null)
         {
             ValidateSmartRules(advancedFilter.Match, advancedFilter.Rules);
-            filter += " AND " + SmartListFilter(command, advancedFilter.Match, advancedFilter.Rules);
+            filter += " AND " + SmartListFilter(command, advancedFilter.Match, advancedFilter.Rules, area);
         }
         return filter;
     }
 
-    private string LocationFilter(SqliteCommand command, string location, string parameterPrefix = "$")
+    private string LocationFilter(SqliteCommand command, string location)
     {
         string Within(string? root, string parameter)
         {
@@ -409,9 +411,9 @@ public sealed partial class LibraryStore
         }
         return location switch
         {
-            "library" => "(NOT " + Within(archivePath, parameterPrefix + "archived") + " AND NOT " + Within(unsortedPath, parameterPrefix + "unsorted") + ")",
-            "archived" => Within(archivePath, parameterPrefix + "archived"),
-            "unsorted" => Within(unsortedPath, parameterPrefix + "unsorted"),
+            "library" => "(NOT " + Within(archivePath, "$archived") + " AND NOT " + Within(unsortedPath, "$unsorted") + ")",
+            "archived" => Within(archivePath, "$archived"),
+            "unsorted" => Within(unsortedPath, "$unsorted"),
             _ => throw new ArgumentException("Invalid library location.")
         };
     }

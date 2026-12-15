@@ -185,12 +185,13 @@ public static class PageOrderChecks
             var duplicateOrder = store.SavePageOrder(duplicate, new(store.GetPageOrder(duplicate).Revision, [2, 1, 0]));
             var relocate = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["relocate-from"] = root, ["relocate-to"] = destination, ["apply-relocation"] = "true"
+                ["relocate-from"] = root, ["relocate-to"] = destination, ["apply-relocation"] = "true",
+                ["ArchivePath"] = Path.GetRelativePath(directory, destination)
             }).Build();
-            RelocateCatalog.Run(relocate, state, [destination]);
+            StateMaintenance.Run(relocate, state, directory);
             Check((long)Sql("SELECT COUNT(*) FROM books")! == 2, "Relocation silently merged conflicting shared page orders.");
             store.SavePageOrder(duplicate, new(duplicateOrder.Revision, [0, 1, 2]));
-            RelocateCatalog.Run(relocate, state, [destination]);
+            StateMaintenance.Run(relocate, state, directory);
             store = new LibraryStore(database, [destination]);
             Check((long)Sql("SELECT COUNT(*) FROM books")! == 1 && store.GetPageOrder(id).Pages.SequenceEqual(saved.Pages),
                 "Relocation merge dropped the surviving shared order or book ID.");

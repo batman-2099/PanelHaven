@@ -69,7 +69,7 @@ public sealed class ComicVine : IMetadataProvider
             var match = Regex.Match(uri.AbsolutePath, @"/4050-([1-9][0-9]*)/?$", RegexOptions.CultureInvariant);
             if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
                 throw new MetadataProviderException(400, "Enter a Comic Vine series URL, not an issue URL.");
-            var item = Property(await GetAsync($"volume/4050-{id}/?field_list=id,name,publisher,start_year", cancellationToken), "results");
+            var item = Property(await GetAsync(VolumePath(id), cancellationToken), "results");
             if (ReadId(item) != id) throw InvalidResponse();
             var volume = Volume(item, uri.GetLeftPart(UriPartial.Path));
             volumes = new([volume], 0, 1, 10);
@@ -101,33 +101,20 @@ public sealed class ComicVine : IMetadataProvider
                 warnings.Add($"Only the first 20 matching issues in volume {volume.Id} were considered.");
             candidates.AddRange(issues.Results.Select(issue => IntakeMatching.Rank(hints, volume, issue) with { Provider = Id }));
         }
-        var ranked = candidates.DistinctBy(candidate => candidate.IssueId).OrderByDescending(candidate => candidate.Score)
-            .ThenByDescending(candidate => int.TryParse(candidate.StartYear, out var start) && start is >= 1 and <= 9999 ? start : 0)
-            .ThenBy(candidate => candidate.VolumeId).ThenBy(candidate => candidate.IssueId).ToArray();
-        if (ranked.Length == 0) warnings.Add("No candidates found. Refine the editable hints and retry; no metadata was changed.");
-        else
-        {
-            if (ranked[0].Score < 70) warnings.Add("Low-confidence match: important hints are absent or disagree. Check every proposed field.");
-            if (ranked.Length > 1 && ranked[0].Score - ranked[1].Score <= 5)
-                warnings.Add("Ambiguous match: leading candidates have similar scores. Compare their series, dates and publisher before approving.");
-        }
-        return new(hints, ranked, warnings);
+        return IntakeMatching.Matches(hints, candidates, warnings);
     }
 
-    public async Task<MetadataProposal> MetadataAsync(int issueId, int volumeId, CancellationToken cancellationToken = default, bool intake = false)
+    private static string VolumePath(int id) => $"volume/4050-{id}/?field_list=id,name,publisher,start_year";
+
+    private async Task<JsonElement> AcceptedVolumeAsync(int volumeId, CancellationToken cancellationToken)
     {
-        ValidateId(issueId);
-        ValidateId(volumeId);
-        var issue = Property(await GetAsync($"issue/4000-{issueId}/?field_list=id,name,issue_number,volume,cover_date,store_date,description,deck,person_credits,character_credits,team_credits,location_credits,story_arc_credits,site_detail_url", cancellationToken), "results");
-        if (ReadId(issue) != issueId || ReadId(Property(issue, "volume")) != volumeId)
-            throw new MetadataProviderException(409, "The selected issue does not belong to this volume. Select the volume and issue again.");
-        var url = Url(issue);
-        JsonElement volume = default;
+        var path = VolumePath(volumeId);
         await gate.WaitAsync(cancellationToken);
         try
         {
             var now = DateTimeOffset.UtcNow;
-            // Reuse provider search fields; never trust client-supplied volume metadata.
+            if (cache.TryGetValue(path, out var detail) && detail.Expires > now) return Property(detail.Value, "results");
+            // Only reuse a search summary when it supplies the same fields as a detail request.
             foreach (var entry in cache)
             {
                 if (entry.Value.Expires <= now || !entry.Key.StartsWith("search/?resources=volume&", StringComparison.Ordinal)) continue;
@@ -138,17 +125,25 @@ public sealed class ComicVine : IMetadataProvider
                     var id = Property(item, "id");
                     if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var candidateId) || candidateId != volumeId
                         || Property(item, "name").ValueKind != JsonValueKind.String
-                        || Property(item, "publisher").ValueKind == JsonValueKind.Undefined
-                        || Property(item, "start_year").ValueKind == JsonValueKind.Undefined) continue;
-                    volume = item;
-                    break;
+                        || Property(Property(item, "publisher"), "name").ValueKind != JsonValueKind.String
+                        || Property(item, "start_year").ValueKind != JsonValueKind.String) continue;
+                    return item;
                 }
-                if (volume.ValueKind != JsonValueKind.Undefined) break;
             }
         }
         finally { gate.Release(); }
-        if (volume.ValueKind == JsonValueKind.Undefined)
-            volume = Property(await GetAsync($"volume/4050-{volumeId}/?field_list=id,name,publisher,start_year", cancellationToken), "results");
+        return Property(await GetAsync(path, cancellationToken), "results");
+    }
+
+    public async Task<MetadataProposal> MetadataAsync(int issueId, int volumeId, CancellationToken cancellationToken = default, bool intake = false)
+    {
+        ValidateId(issueId);
+        ValidateId(volumeId);
+        var issue = Property(await GetAsync($"issue/4000-{issueId}/?field_list=id,name,issue_number,volume,cover_date,store_date,description,deck,person_credits,character_credits,team_credits,location_credits,story_arc_credits,site_detail_url", cancellationToken), "results");
+        if (ReadId(issue) != issueId || ReadId(Property(issue, "volume")) != volumeId)
+            throw new MetadataProviderException(409, "The selected issue does not belong to this volume. Select the volume and issue again.");
+        var url = Url(issue);
+        var volume = await AcceptedVolumeAsync(volumeId, cancellationToken);
         if (ReadId(volume) != volumeId) throw InvalidResponse();
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         void Add(string field, string value) { if (!string.IsNullOrWhiteSpace(value) && value.Length <= 16384) fields[field] = value; }

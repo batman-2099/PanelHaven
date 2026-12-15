@@ -27,7 +27,9 @@
   };
   const sections = () => [...$('books').querySelectorAll(':scope > details.book-section')];
   const cards = () => [...$('books').querySelectorAll('.cover-button[data-library-focus]')];
-  const members = (publisher, series) => baseline.items.filter(book => book.publisher === publisher && book.series === series);
+  const members = ({ section, item }) => baseline.items.filter(book =>
+    book.publisher === section && book.series === item.key && book.volume === item.volume);
+  const bookIds = () => [...$('books').querySelectorAll('[data-book-id]')].map(input => input.dataset.bookId);
   const unpack = result => {
     let offset = 0;
     const entries = [];
@@ -39,7 +41,7 @@
     assert(offset === result.items.length, 'Section ranges do not cover every result exactly once.');
     return entries;
   };
-  const identity = entry => [entry.section, entry.item.key ?? entry.item.id];
+  const identity = entry => [entry.section, entry.item.key ?? entry.item.id, entry.item.volume];
   const checkPage = async (stacked, page = 1) => {
     const result = await get(stacked ? 'book-groups' : 'books', { sectionBy: 'publisher', groupBy: stacked ? 'series' : 'none', direction: $('sort-direction').value, page: String(page), pageSize: '24' });
     const entries = unpack(result), rendered = sections();
@@ -57,13 +59,19 @@
     assert($('library-page').textContent === `Page ${page} of ${Math.ceil(result.total / 24)}` && $('library-page-bottom').textContent === $('library-page').textContent, 'Pagers disagree with API totals.');
     return { result, entries };
   };
-  assert(!$('library-view').hidden && $('group-navigation').hidden && $('library-location').value === 'library' && $('book-status').value === 'all'
+  assert(!$('library-view').hidden && $('group-navigation').hidden && history.state?.catalog?.location === 'library' && $('book-status').value === 'all'
     && !$('search').value && !$('reading-list').value && !$('publisher').value && !$('book-rating').value && $('book-availability').value === 'all'
     && !document.querySelector('dialog[open]'), 'Start on an idle, unfiltered Library root.');
   await waitFor(idle);
   const baseline = await get('books', { groupBy: 'none', sectionBy: 'none' });
   assert(baseline.total > 24 && baseline.total <= 96 && baseline.items.every(book => /^\d+$/.test(book.number)), 'Use the documented small whole-number fixture.');
   assert(baseline.sections.length === 0, 'Group none unexpectedly returned sections.');
+  for (const book of baseline.items) {
+    const response = await fetch(`/api/books/${book.id}/metadata`);
+    assert(response.ok, 'Cannot read fixture volume.');
+    const value = (await response.json()).fields.Volume?.trim() ?? '';
+    book.volume = /^[+-]?\d+$/.test(value) && Number(value) >= 0 && Number(value) <= 2147483647 ? Number(value) : null;
+  }
   await change('group-by', 'publisher');
   await change('stack-by', 'series');
   await change('book-sort', 'number');
@@ -77,12 +85,12 @@
   for (const direction of ['asc', 'desc']) {
     await change('sort-direction', direction);
     const all = await get('book-groups', { groupBy: 'series', sectionBy: 'publisher', direction });
-    const entries = unpack(all), distinct = new Set(baseline.items.map(book => JSON.stringify([book.publisher, book.series])));
+    const entries = unpack(all), distinct = new Set(baseline.items.map(book => JSON.stringify([book.publisher, book.series, book.volume])));
     assert(all.total === distinct.size && entries.length === distinct.size, 'Same-series stacks from different publishers were merged.');
     let previous = null;
     const ranks = [];
     for (const entry of entries) {
-      const books = members(entry.section, entry.item.key);
+      const books = members(entry);
       const rank = (direction === 'asc' ? Math.min : Math.max)(...books.map(book => Number(book.number)));
       ranks.push(rank);
       assert(books.length === entry.item.count && books.some(book => book.id === entry.item.coverId), 'Stack count or cover includes another section, or was calculated after paging.');
@@ -128,16 +136,17 @@
       sections()[sectionIndex].querySelector('summary').click();
       await waitFor(() => sections()[sectionIndex].open);
     }
-    const cover = cards()[first.entries.findIndex(candidate => candidate.section === entry.section && candidate.item.key === entry.item.key)];
+    const cover = cards()[first.entries.indexOf(entry)];
     const focusKey = cover.dataset.libraryFocus;
-    const expected = members(entry.section, entry.item.key).map(book => book.id).sort();
+    const expected = members(entry).map(book => book.id).sort();
     cover.focus(); cover.click(); await waitFor(() => idle() && !$('group-navigation').hidden);
     assert($('group-by').value === 'publisher' && $('stack-by').value === 'series' && !$('book-sort').disabled && !$('sort-direction').disabled, 'Opening a stack changed independent controls.');
-    same(cards().map(card => card.dataset.libraryFocus.slice('book:'.length)).sort(), expected, 'Opening a stack leaked books from another publisher.');
+    same(bookIds().sort(), expected, 'Opening a stack leaked books from another publisher or volume.');
     await change('sort-direction', 'desc');
-    const exact = await get('books', { sectionBy: 'publisher', sectionKey: entry.section, groupBy: 'series', groupKey: entry.item.key, direction: 'desc', pageSize: '24' });
+    const exact = await get('books', { sectionBy: 'publisher', sectionKey: entry.section, groupBy: 'series', groupKey: entry.item.key,
+      groupVolume: entry.item.volume ?? -1, direction: 'desc', pageSize: '24' });
     same(exact.items.map(book => book.id).sort(), expected, 'The real API did not constrain both exact keys.');
-    same(cards().map(card => card.dataset.libraryFocus), exact.items.map(book => `book:${book.id}`), 'In-stack Arrange differs from its exact API request.');
+    same(bookIds(), exact.items.map(book => book.id), 'In-stack Arrange differs from its exact API request.');
     history.back();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement.dataset.libraryFocus === focusKey);
     assert(sections()[sectionIndex].open && $('sort-direction').value === 'asc', 'Back lost the root Arrange value or visible return focus.');
@@ -145,7 +154,7 @@
     history.forward();
     await waitFor(() => idle() && !$('group-navigation').hidden);
     assert($('group-by').value === 'publisher' && $('stack-by').value === 'series' && $('sort-direction').value === 'desc', 'Forward lost Group, Stack, or Arrange.');
-    same(cards().map(card => card.dataset.libraryFocus), exact.items.map(book => `book:${book.id}`), 'Forward lost the exact publisher/series stack.');
+    same(bookIds(), exact.items.map(book => book.id), 'Forward lost the exact publisher/series stack.');
     $('back-to-groups').click();
     await waitFor(() => idle() && $('group-navigation').hidden && document.activeElement.dataset.libraryFocus === focusKey);
   }

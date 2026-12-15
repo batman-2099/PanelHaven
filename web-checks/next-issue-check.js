@@ -48,15 +48,14 @@
     $('next-page').click();
     await waitFor(() => !previous?.isConnected && onBook(id) && imageReady(), 'Next issue did not open the expected fixture.');
   };
-  const go = async position => {
+  const go = async (position, settle = true) => {
     $('page-number').value = String(position);
     $('page-form').requestSubmit();
     await waitFor(() => {
       const image = $('reader-pages').querySelector(`[data-page="${position - 1}"] img`);
       return Number($('page-number').value) === position && image?.complete && image.naturalWidth;
     }, 'Page navigation did not settle.');
-    // Allow the reader's visibility debounce to record the actual displayed page/spread.
-    await pause(300);
+    if (settle) await pause(300);
   };
   const mode = value => {
     $('reader-mode').value = value;
@@ -122,7 +121,7 @@
     $('next-page').click();
     await waitFor(() => Number($('page-number').value) === 2, 'Normal Next did not advance one page.');
     assert(onBook(ids[0]), 'Normal Next left the comicbook.');
-    await go(3);
+    await go(3, false); // Leave immediately after decode, before the visibility timer.
     await nextReady();
     await advance(ids[1]);
     const saved = await get(path(ids[0]));

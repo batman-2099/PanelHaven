@@ -149,7 +149,7 @@
     const html = await originalFetch("/").then(response => response.text());
     const identity = await originalFetch("/api/session").then(response => response.json());
     assert(book.pageCount >= 4, "The selected series book must have at least four pages.");
-    const storageKey = `panelhaven.dismissed-scan:${identity.username}`;
+    const storageKey = `panelhaven.dismissed-scan:${identity.id}`;
     const savedDismissal = localStorage.getItem(storageKey);
     const scanResult = { state: "completed", scanned: 987654, added: 0, updated: 0, skipped: 987654, errorCount: 0, errors: [], revision: 1 };
     const failedPages = new Set();
@@ -182,7 +182,7 @@
       element("close-reader").click();
       await waitFor(() => element("reader-view").hidden && element("books").getAttribute("aria-busy") !== "true");
     };
-    const loadPage = async (role = "admin") => {
+    const loadPage = async (role = "admin", id = identity.id) => {
       frame?.remove();
       frame = document.createElement("iframe");
       frame.title = "Isolated UI regression check";
@@ -201,7 +201,7 @@
           holdPath = null;
           await new Promise(resolve => { releaseRequest = resolve; });
         }
-        if (path === "/api/session") return json({ ...identity, role });
+        if (path === "/api/session") return json({ ...identity, role, id });
         if (path === "/api/scan") return json(scanResult);
         if (path === "/api/login" && method === "POST") return json({ ...identity, role });
         if (path === bookPath && expireDetails) {
@@ -627,6 +627,10 @@
       element("page-number").value = String(book.pageCount);
       element("page-form").requestSubmit();
       await waitFor(() => element("next-page").getAttribute("aria-label") === "Next issue" && !element("next-page").disabled);
+      const beforeScan = nextLookups;
+      scanResult.revision++;
+      await pollScan();
+      await waitFor(() => nextLookups > beforeScan && element("next-page").getAttribute("aria-label") === "Next issue");
       const lookups = nextLookups;
       element("reader-details").click();
       await waitFor(() => !element("move-archive").hidden);
@@ -650,6 +654,9 @@
       assert(element("scan-panel").hidden, "An identical automatic scan stays dismissed despite a new revision.");
       await loadPage();
       assert(element("scan-panel").hidden, "A real app reload must retain the same scan dismissal.");
+      await loadPage("admin", `${identity.id}-replacement`);
+      assert(!element("scan-panel").hidden, "Reusing a username must not inherit another account's scan dismissal.");
+      await loadPage();
       scanResult.added = 1;
       await pollScan();
       assert(!element("scan-panel").hidden, "Changed results must remain visible.");

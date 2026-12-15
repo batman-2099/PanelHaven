@@ -39,7 +39,7 @@ public static class StateMaintenance
         }
     }
 
-    public static bool ValidateOptions(IConfiguration configuration, string dataPath)
+    public static bool Run(IConfiguration configuration, string dataPath, string contentRoot)
     {
         var backup = configuration["backup"];
         var live = configuration["backup-live"];
@@ -48,20 +48,43 @@ public static class StateMaintenance
         var to = configuration["relocate-to"];
         var apply = configuration["apply-relocation"];
         var relocating = from is not null || to is not null || apply is not null;
+        var requested = backup ?? live ?? restore;
+        if (requested is null && !relocating) return false;
         if ((backup is not null ? 1 : 0) + (live is not null ? 1 : 0) + (restore is not null ? 1 : 0)
             + (relocating ? 1 : 0) > 1)
             throw new ArgumentException("Choose exactly one operation: backup, backup-live, restore, or relocation.");
+        var applyRelocation = false;
+        string[] roots = [];
         if (relocating)
         {
             if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to)
                 || !Path.IsPathFullyQualified(from) || !Path.IsPathFullyQualified(to))
                 throw new ArgumentException("Relocation requires absolute --relocate-from and --relocate-to roots.");
-            if (apply is not null && !bool.TryParse(apply, out _))
+            if (apply is not null && !bool.TryParse(apply, out applyRelocation))
                 throw new ArgumentException("--apply-relocation must be true or false; omit it for a preview.");
+            var special = new[] { configuration["ArchivePath"], configuration["UnsortedPath"] }.OfType<string>().Where(path => path.Length != 0);
+            roots = (configuration.GetSection("Libraries").Get<string[]>() ?? []).Concat(special)
+                .Select(path => Path.GetFullPath(path, contentRoot)).ToArray();
         }
-        var requested = backup ?? live ?? restore;
-        if (requested is not null) ValidatePaths(dataPath, requested);
-        return live is not null;
+        else (dataPath, requested) = ValidatePaths(dataPath, requested!);
+
+        // Validate the whole command before creating state or locks. Only live backup may share a running server.
+        if (live is null) CreatePrivateDirectory(dataPath);
+        using var lease = live is null ? Acquire(dataPath) : null;
+        using var gate = AcquireBackupGate(dataPath);
+        if (relocating)
+            LibraryStore.Relocate(Path.Combine(dataPath, Database), roots, from!, to!, applyRelocation);
+        else if (restore is not null)
+        {
+            Restore(requested!, dataPath);
+            Console.WriteLine($"Restore completed: {dataPath}");
+        }
+        else
+        {
+            BackupLocked(dataPath, requested!);
+            Console.WriteLine($"Backup completed: {requested}");
+        }
+        return true;
     }
 
     private static (string, string) ValidatePaths(string dataPath, string requested)
@@ -75,36 +98,17 @@ public static class StateMaintenance
         return (dataPath, other);
     }
 
-    public static bool Run(IConfiguration configuration, string dataPath)
+    internal static void BackupLocked(string source, string destination)
     {
-        ValidateOptions(configuration, dataPath);
-        var backup = configuration["backup"] ?? configuration["backup-live"];
-        if (backup is not null) Backup(dataPath, backup);
-        else if (configuration["restore"] is { } restore)
-        {
-            (dataPath, restore) = ValidatePaths(dataPath, restore);
-            using var gate = AcquireBackupGate(dataPath);
-            Restore(restore, dataPath);
-            Console.WriteLine($"Restore completed: {dataPath}");
-        }
-        else return false;
-        return true;
-    }
-
-    internal static void Backup(string source, string destination)
-    {
-        (source, destination) = ValidatePaths(source, destination);
-        using var gate = AcquireBackupGate(source);
-        if (Path.Exists(destination)) throw new IOException("Backup destination already exists; nothing will be overwritten.");
+        if (Path.Exists(SafePath(destination))) throw new IOException("Backup destination already exists; nothing will be overwritten.");
         var stage = CreateStage(destination);
         try
         {
             CopyState(source, stage, restoring: false);
-            Directory.Move(stage, destination);
+            Directory.Move(stage, SafePath(destination));
             LibraryStore.FlushArchivePath(Path.GetDirectoryName(destination)!, true);
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true); }
-        Console.WriteLine($"Backup completed: {destination}");
     }
 
     private static void Restore(string source, string destination)
@@ -126,7 +130,7 @@ public static class StateMaintenance
 
     private static void RequireEmpty(string directory)
     {
-        if (!Directory.Exists(directory) || Directory.EnumerateFileSystemEntries(directory).Any())
+        if (!Directory.Exists(SafePath(directory)) || Directory.EnumerateFileSystemEntries(directory).Any())
             throw new IOException("Restore requires an empty DataPath; existing state will never be overwritten.");
     }
 
@@ -277,7 +281,7 @@ public static class StateMaintenance
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
     }
 
-    private static string SafePath(string path)
+    internal static string SafePath(string path)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         for (var current = full; current is not null; current = Path.GetDirectoryName(current))
@@ -293,7 +297,7 @@ public static class StateMaintenance
         return full;
     }
 
-    private static void CreatePrivateDirectory(string path)
+    internal static void CreatePrivateDirectory(string path)
     {
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
         else Directory.CreateDirectory(path, DirectoryMode);

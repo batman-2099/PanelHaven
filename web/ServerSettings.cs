@@ -59,9 +59,23 @@ public sealed class ServerSettings
         Active = document;
     }
 
-    public static bool IsMaintenance(IConfiguration configuration) =>
-        new[] { "backup", "backup-live", "restore", "relocate-from", "relocate-to", "apply-relocation" }
-            .Any(key => configuration[key] is not null);
+    private static ServerSettingsDocument ReadDocument(string path)
+    {
+        DataRelocation.RequireRegular(path);
+        MakePrivate(path);
+        if (new FileInfo(path).Length > MaxSettingsBytes) throw new InvalidDataException("Server settings file is too large.");
+        try
+        {
+            var saved = JsonNode.Parse(File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+            // Retire the old selector only in persisted documents; API settings remain strict.
+            if (saved is JsonObject root && root["settings"] is JsonObject settings) settings.Remove("metadataProvider");
+            return saved.Deserialize<ServerSettingsDocument>(Json) ?? throw new JsonException("Empty settings document.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"Cannot read server settings: {path}. Restore a known working copy while the server is stopped.", exception);
+        }
+    }
 
     public static ServerSettings Load(IConfiguration configuration, string contentRoot)
     {
@@ -71,22 +85,7 @@ public sealed class ServerSettings
         var path = System.IO.Path.GetFullPath(configuration["ServerSettingsPath"] ?? dataPath + ".settings.json", contentRoot);
         DataRelocation.SafePath(path);
         ServerSettingsDocument document;
-        if (File.Exists(path))
-        {
-            MakePrivate(path);
-            try
-            {
-                if (new FileInfo(path).Length > MaxSettingsBytes) throw new InvalidDataException("Server settings file is too large.");
-                var saved = JsonNode.Parse(File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true });
-                // Retire the old selector only in persisted documents; API settings remain strict.
-                if (saved is JsonObject root && root["settings"] is JsonObject settings) settings.Remove("metadataProvider");
-                document = saved.Deserialize<ServerSettingsDocument>(Json) ?? throw new JsonException("Empty settings document.");
-            }
-            catch (JsonException exception)
-            {
-                throw new InvalidDataException($"Cannot read server settings. Restore the last-known file {path}.previous manually while the server is stopped.", exception);
-            }
-        }
+        if (File.Exists(path)) document = ReadDocument(path);
         else
         {
             string[] List(string name) => configuration.GetSection(name).Get<string[]>() ?? [];
@@ -207,7 +206,7 @@ public sealed class ServerSettings
         }
         if (settings.AllowedHosts.Any(value => value is null) || settings.KnownProxies.Any(value => value is null))
             throw new ArgumentException("Host and proxy entries cannot be null.");
-        try { DeploymentSecurity.Configure(new ServiceCollection(), new ConfigurationBuilder().AddInMemoryCollection(ConfigurationValues(document)).Build()); }
+        try { DeploymentSecurity.Validate(settings.RequireHttps, settings.AllowedHosts, settings.KnownProxies); }
         catch (InvalidOperationException exception) { throw new ArgumentException(exception.Message); }
         if (settings.RequireHttps && settings.KnownProxies.Length == 0 && !settings.Urls.Any(url => url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("HTTPS enforcement requires an HTTPS listener or an explicitly trusted reverse proxy.");
@@ -234,19 +233,38 @@ public sealed class ServerSettings
         ServerHost.ValidateBackup(settings, Path);
     }
 
-    public void Save(ServerSettingsDocument document)
+    public void QueueRelocation(string destination)
+    {
+        if (Document.PendingDataPath is not null)
+            throw new InvalidOperationException("A data relocation is already pending. Restart before requesting another move.");
+        DataRelocation.Validate(Document, destination, Path);
+        Save(Document with { Revision = Document.Revision + 1, PendingDataPath = destination, RelocationError = null });
+    }
+
+    // At startup Active is the unproven candidate, not the configuration that served the request.
+    internal ServerSettingsDocument RelocationRecovery(string destination)
+    {
+        var previous = ReadDocument(RecoveryPath);
+        Validate(previous);
+        DataRelocation.Validate(previous, destination, Path);
+        return previous;
+    }
+
+    // Preserve the running configuration across any number of unverified, pre-restart saves.
+    public void Save(ServerSettingsDocument document) => Persist(document, Active);
+
+    internal void Persist(ServerSettingsDocument document, ServerSettingsDocument? previous)
     {
         Validate(document);
         var saved = JsonSerializer.Serialize(document, Json);
-        var recovery = JsonSerializer.Serialize(Active with { PendingDataPath = null }, Json);
-        if (Encoding.UTF8.GetByteCount(saved) > MaxSettingsBytes || Encoding.UTF8.GetByteCount(recovery) > MaxSettingsBytes)
+        var recovery = previous is null ? null : JsonSerializer.Serialize(previous, Json);
+        if (Encoding.UTF8.GetByteCount(saved) > MaxSettingsBytes || recovery is not null && Encoding.UTF8.GetByteCount(recovery) > MaxSettingsBytes)
             throw new ArgumentException("Server settings exceed the 128 KiB saved-file limit. Use fewer or shorter values.");
         DataRelocation.SafePath(Path);
         DataRelocation.SafePath(RecoveryPath);
         var parent = System.IO.Path.GetDirectoryName(Path)!;
         if (!Directory.Exists(parent)) throw new IOException("The server settings parent directory does not exist.");
-        // Preserve the running configuration across any number of unverified, pre-restart saves.
-        AtomicWrite(RecoveryPath, recovery);
+        if (recovery is not null) AtomicWrite(RecoveryPath, recovery);
         AtomicWrite(Path, saved);
         Document = document;
     }

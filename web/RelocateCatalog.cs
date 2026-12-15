@@ -5,22 +5,6 @@ using Microsoft.Data.Sqlite;
 
 namespace PanelHaven.Web;
 
-public static class RelocateCatalog
-{
-    public static bool Run(IConfiguration configuration, string dataPath, string[] roots)
-    {
-        StateMaintenance.ValidateOptions(configuration, dataPath);
-        var from = configuration["relocate-from"];
-        var to = configuration["relocate-to"];
-        var applyText = configuration["apply-relocation"];
-        if (from is null && to is null && applyText is null) return false;
-        var apply = applyText is not null && bool.Parse(applyText);
-        using var gate = StateMaintenance.AcquireBackupGate(dataPath);
-        LibraryStore.Relocate(Path.Combine(dataPath, "panelhaven.sqlite"), roots, from!, to!, apply);
-        return true;
-    }
-}
-
 public sealed partial class LibraryStore
 {
     internal static void Relocate(string database, string[] configuredRoots, string from, string to, bool apply)
@@ -199,9 +183,6 @@ public sealed partial class LibraryStore
                 var historyPaths = RelocationPaths(db, transaction, id, destinationId, source, from, to);
                 var info = ParseXml(infoXml, "ComicInfo").Root!;
                 RefuseUnverifiedLegacyInfo(info, freshBook?.Root, metadata.Info is null);
-                string Field(string name) => info.Element(info.Name.Namespace + name)?.Value ?? "";
-                var title = Field("Title");
-                if (string.IsNullOrWhiteSpace(title)) title = Path.GetFileNameWithoutExtension(destination);
                 if (apply)
                 {
                     ApplyRelocationHistory(db, transaction, id, destinationId, historyPaths);
@@ -250,11 +231,10 @@ public sealed partial class LibraryStore
                             file_size=$size,modified_ticks=$ticks,availability='available',
                             location=$location,folder=$folder WHERE id=$old
                         """;
+                    BindCatalogFields(command, info, CatalogTitle(info, destination));
                     foreach (var (name, value) in new (string, object?)[]
                     {
-                        ("$title", title), ("$series", Field("Series")), ("$number", Field("Number")), ("$publisher", Field("Publisher")),
-                        ("$summary", Field("Summary")), ("$writer", Field("Writer")), ("$penciller", Field("Penciller")),
-                        ("$genre", Field("Genre")), ("$year", MetadataYear(Field("Year"))), ("$xml", infoXml), ("$book", bookXml),
+                        ("$xml", infoXml), ("$book", bookXml),
                         ("$edited", edited), ("$size", version.Size), ("$ticks", version.Ticks), ("$location", location), ("$folder", folder)
                     }) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
                     command.ExecuteNonQuery();

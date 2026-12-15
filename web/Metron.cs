@@ -116,17 +116,7 @@ public sealed class Metron : IMetadataProvider
             }
             candidates.Add(IntakeMatching.Rank(hints, volume, Issue(item)) with { Provider = Id });
         }
-        var ranked = candidates.DistinctBy(candidate => candidate.IssueId).OrderByDescending(candidate => candidate.Score)
-            .ThenByDescending(candidate => int.TryParse(candidate.StartYear, out var start) && start is >= 1 and <= 9999 ? start : 0)
-            .ThenBy(candidate => candidate.VolumeId).ThenBy(candidate => candidate.IssueId).Take(5).ToArray();
-        if (ranked.Length == 0) warnings.Add("No candidates found. Refine the editable hints and retry; no metadata was changed.");
-        else
-        {
-            if (ranked[0].Score < 70) warnings.Add("Low-confidence match: important hints are absent or disagree. Check every proposed field.");
-            if (ranked.Length > 1 && ranked[0].Score - ranked[1].Score <= 5)
-                warnings.Add("Ambiguous match: leading candidates have similar scores. Compare their series, dates and publisher before approving.");
-        }
-        return new(hints, ranked, warnings);
+        return IntakeMatching.Matches(hints, candidates, warnings, limit: 5);
     }
 
     private async Task<MetadataVolume> VolumeAsync(int id, CancellationToken cancellationToken)

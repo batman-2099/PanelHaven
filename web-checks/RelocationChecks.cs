@@ -25,7 +25,8 @@ public static class RelocationChecks
         Directory.CreateDirectory(from);
         Directory.CreateDirectory(to);
         Directory.CreateDirectory(sibling);
-        var database = Path.Combine(directory, "panelhaven.sqlite");
+        var state = Directory.CreateDirectory(Path.Combine(directory, "state")).FullName;
+        var database = Path.Combine(state, "panelhaven.sqlite");
         static string Key(string path) => OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
         try
         {
@@ -59,12 +60,14 @@ public static class RelocationChecks
                     ["relocate-from"] = source ?? from, ["relocate-to"] = destination ?? to,
                     ["apply-relocation"] = apply ? "true" : null
                 }).Build();
+                var configured = roots ?? [to];
+                for (var index = 0; index < configured.Length; index++) configuration[$"Libraries:{index}"] = configured[index];
                 var output = new StringWriter();
                 var previous = Console.Out;
                 try
                 {
                     Console.SetOut(output);
-                    Check(RelocateCatalog.Run(configuration, directory, roots ?? [to]), "Relocation CLI was not handled.");
+                    Check(StateMaintenance.Run(configuration, state, directory), "Relocation CLI was not handled.");
                 }
                 finally { Console.SetOut(previous); }
                 return output.ToString();
@@ -225,7 +228,6 @@ public static class RelocationChecks
                 && store.GetBook("alice", old["rating"]).PersonalRating == 5
                 && Sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_metadata_edits'") is null,
                 "Older-schema apply failed, lost private state, or initialized the optional table.");
-            Check(!RelocateCatalog.Run(new ConfigurationBuilder().Build(), directory, [to]), "Normal startup was treated as relocation.");
             var legacyFrom = Directory.CreateDirectory(Path.Combine(directory, "legacy-from")).FullName;
             var legacyTo = Directory.CreateDirectory(Path.Combine(directory, "legacy-to")).FullName;
             var original = Path.Combine(legacyFrom, "legacy.cbz");

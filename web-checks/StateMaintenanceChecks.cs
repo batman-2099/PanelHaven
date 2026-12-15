@@ -41,10 +41,12 @@ public static class StateMaintenanceChecks
         }
 
         var root = Path.Combine(Path.GetTempPath(), "panelhaven-state-check-" + Guid.NewGuid().ToString("N"));
+        bool Maintain(IConfiguration configuration, string dataPath) => StateMaintenance.Run(configuration, dataPath, root);
         Directory.CreateDirectory(root);
         try
         {
             var untouched = Path.Combine(root, "untouched");
+            Check(!Maintain(Options(), untouched), "Normal startup was treated as maintenance.");
             foreach (var options in new[]
             {
                 Options(("backup-live", "one"), ("backup", "two")),
@@ -53,9 +55,13 @@ public static class StateMaintenanceChecks
                 Options(("backup-live", "one"), ("apply-relocation", "false")),
                 Options(("backup-live", "")),
                 Options(("relocate-from", "/old")),
+                Options(("relocate-to", "/new")),
+                Options(("apply-relocation", "true")),
+                Options(("restore", "")),
+                Options(("backup", Path.Combine(untouched, "nested"))),
                 Options(("relocate-from", "/old"), ("relocate-to", "/new"), ("apply-relocation", "invalid"))
             })
-                Reject(() => StateMaintenance.ValidateOptions(options, untouched));
+                Reject(() => Maintain(options, untouched));
             Check(!Directory.EnumerateFileSystemEntries(root).Any(), "Invalid CLI options mutated state or lock files.");
             var source = Path.Combine(root, "live");
             var backup = Path.Combine(root, "backup");
@@ -63,20 +69,23 @@ public static class StateMaintenanceChecks
             var comics = Path.Combine(root, "comics");
             Directory.CreateDirectory(source);
             Directory.CreateDirectory(comics);
-            using var lease = StateMaintenance.Acquire(source);
-            Reject(() => StateMaintenance.Acquire(source).Dispose());
-            Reject(() => StateMaintenance.Acquire(Path.Combine(source, ".")).Dispose());
-            Check(!StateMaintenance.Run(Options(), source), "Normal startup was treated as maintenance.");
-            Check(StateMaintenance.ValidateOptions(Options(("backup-live", backup)), source), "Live backup did not bypass the lifetime lease.");
-            Check(!StateMaintenance.ValidateOptions(Options(("backup", backup)), source), "Offline backup bypassed the lifetime lease.");
+            using (StateMaintenance.Acquire(source))
+            {
+                Reject(() => StateMaintenance.Acquire(source).Dispose());
+                Reject(() => StateMaintenance.Acquire(Path.Combine(source, ".")).Dispose());
+                Reject(() => Maintain(Options(("backup", backup)), source), typeof(IOException));
+                Reject(() => Maintain(Options(("restore", backup)), source), typeof(IOException));
+                Reject(() => Maintain(Options(("relocate-from", Path.Combine(root, "old")), ("relocate-to", comics),
+                    ("Libraries:0", comics)), source), typeof(IOException));
+            }
             using (StateMaintenance.AcquireBackupGate(source))
             {
                 Reject(() => StateMaintenance.AcquireBackupGate(Path.Combine(source, ".")).Dispose(), typeof(IOException));
-                Reject(() => StateMaintenance.Run(Options(("backup-live", backup)), source), typeof(IOException));
-                Reject(() => StateMaintenance.Run(Options(("backup", backup)), source), typeof(IOException));
-                Reject(() => StateMaintenance.Run(Options(("restore", backup)), source), typeof(IOException));
-                Reject(() => RelocateCatalog.Run(Options(("relocate-from", Path.Combine(root, "old")),
-                    ("relocate-to", comics)), source, [comics]), typeof(IOException));
+                Reject(() => Maintain(Options(("backup-live", backup)), source), typeof(IOException));
+                Reject(() => Maintain(Options(("backup", backup)), source), typeof(IOException));
+                Reject(() => Maintain(Options(("restore", backup)), source), typeof(IOException));
+                Reject(() => Maintain(Options(("relocate-from", Path.Combine(root, "old")),
+                    ("relocate-to", comics), ("Libraries:0", comics)), source), typeof(IOException));
             }
             Check(!Directory.Exists(backup), "Gate contention left a backup destination.");
             var database = Path.Combine(source, "panelhaven.sqlite");
@@ -118,13 +127,14 @@ public static class StateMaintenanceChecks
                 var walHash = SHA256.HashData(File.ReadAllBytes(database + "-wal"));
                 var keyHashes = Directory.EnumerateFiles(Path.Combine(source, "keys"))
                     .ToDictionary(path => path, path => SHA256.HashData(File.ReadAllBytes(path)));
-                Check(StateMaintenance.Run(Options(("backup-live", backup)), source), "Live backup was not handled while the server lease was held.");
+                using (StateMaintenance.Acquire(source))
+                    Check(Maintain(Options(("backup-live", backup)), source), "Live backup was not handled while the server lease was held.");
                 Check(SHA256.HashData(File.ReadAllBytes(database)).SequenceEqual(sourceHash)
                     && SHA256.HashData(File.ReadAllBytes(database + "-wal")).SequenceEqual(walHash)
                     && keyHashes.All(pair => SHA256.HashData(File.ReadAllBytes(pair.Key)).SequenceEqual(pair.Value)),
                     "Live backup changed source state.");
             }
-            Check(StateMaintenance.Run(Options(("backup", Path.Combine(root, "offline-backup"))), source), "Offline backup was not handled.");
+            Check(Maintain(Options(("backup", Path.Combine(root, "offline-backup"))), source), "Offline backup was not handled.");
             Check(Directory.EnumerateFileSystemEntries(backup).Select(Path.GetFileName).Order().SequenceEqual(new[] { "keys", "panelhaven.sqlite" }),
                 "Backup included transient or regenerable data.");
             Check(Directory.EnumerateFiles(Path.Combine(backup, "keys")).Any(), "Backup omitted the key ring.");
@@ -136,9 +146,8 @@ public static class StateMaintenanceChecks
             }
             var backupHash = SHA256.HashData(File.ReadAllBytes(Path.Combine(backup, "panelhaven.sqlite")));
             Directory.CreateDirectory(restored);
-            using (StateMaintenance.Acquire(restored))
             {
-                Check(StateMaintenance.Run(Options(("restore", backup)), restored), "Restore was not handled.");
+                Check(Maintain(Options(("restore", backup)), restored), "Restore was not handled.");
                 var restoredAccounts = new Accounts(Path.Combine(restored, "panelhaven.sqlite"));
                 var authenticated = restoredAccounts.Authenticate("backup-reader", "original-backup-password");
                 Check(authenticated?.Id == owner.Id && authenticated.Role == "reader", "Restored original credentials do not work.");
@@ -159,28 +168,27 @@ public static class StateMaintenanceChecks
                 Check(restoredLibrary.GetLists(other.Id).All(list => list.Name == "Recently added") && restoredLibrary.GetBook(other.Id, book.Id).PersonalRating == 0,
                     "Restore crossed private account boundaries.");
                 Check(Protector(restored).Unprotect(protectedValue) == "original-cookie-key-material", "Restored keys cannot decrypt original protected data.");
-                Reject(() => StateMaintenance.Run(Options(("restore", backup)), restored));
+                Reject(() => Maintain(Options(("restore", backup)), restored));
             }
             Check(SHA256.HashData(File.ReadAllBytes(Path.Combine(backup, "panelhaven.sqlite"))).SequenceEqual(backupHash),
                 "Restore changed the source backup.");
             using (StateMaintenance.Acquire(restored)) { }
-            Reject(() => StateMaintenance.Run(Options(("backup", backup)), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", source)), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", Path.Combine(source, "nested"))), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", root)), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", source + ".state.lock")), source));
-            Reject(() => StateMaintenance.Run(Options(("backup-live", source + ".backup.lock")), source));
-            Reject(() => StateMaintenance.Run(Options(("backup-live", backup)), source));
-            Reject(() => StateMaintenance.Run(Options(("backup-live", Path.Combine(source, "nested"))), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", "")), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", backup), ("restore", backup)), source));
-            Reject(() => StateMaintenance.Run(Options(("backup", backup), ("relocate-from", comics)), source));
+            Reject(() => Maintain(Options(("backup", backup)), source));
+            Reject(() => Maintain(Options(("backup", source)), source));
+            Reject(() => Maintain(Options(("backup", Path.Combine(source, "nested"))), source));
+            Reject(() => Maintain(Options(("backup", root)), source));
+            Reject(() => Maintain(Options(("backup", source + ".state.lock")), source));
+            Reject(() => Maintain(Options(("backup-live", source + ".backup.lock")), source));
+            Reject(() => Maintain(Options(("backup-live", backup)), source));
+            Reject(() => Maintain(Options(("backup-live", Path.Combine(source, "nested"))), source));
+            Reject(() => Maintain(Options(("backup", "")), source));
+            Reject(() => Maintain(Options(("backup", backup), ("restore", backup)), source));
+            Reject(() => Maintain(Options(("backup", backup), ("relocate-from", comics)), source));
 
             var empty = Path.Combine(root, "empty");
             Directory.CreateDirectory(empty);
-            using (StateMaintenance.Acquire(empty))
             {
-                Reject(() => StateMaintenance.Run(Options(("restore", root)), empty));
+                Reject(() => Maintain(Options(("restore", root)), empty));
                 foreach (var defect in new[] { "corrupt", "schema", "xml", "dtd", "unexpected", "missing" })
                 {
                     var invalid = Path.Combine(root, defect);
@@ -205,7 +213,7 @@ public static class StateMaintenanceChecks
                         case "unexpected": File.WriteAllText(Path.Combine(invalid, "panelhaven.sqlite-wal"), "transient"); break;
                         case "missing": Directory.Delete(Path.Combine(invalid, "keys"), recursive: true); break;
                     }
-                    Reject(() => StateMaintenance.Run(Options(("restore", invalid)), empty));
+                    Reject(() => Maintain(Options(("restore", invalid)), empty));
                     Check(!Directory.EnumerateFileSystemEntries(empty).Any(), "Rejected restore left partial state.");
                 }
                 if (!OperatingSystem.IsWindows())
@@ -213,15 +221,15 @@ public static class StateMaintenanceChecks
                     var alias = Path.Combine(root, "alias");
                     Directory.CreateSymbolicLink(alias, source);
                     Reject(() => StateMaintenance.Acquire(alias).Dispose());
-                    Reject(() => StateMaintenance.Run(Options(("backup", Path.Combine(alias, "nested"))), source));
-                    Reject(() => StateMaintenance.Run(Options(("backup-live", Path.Combine(alias, "nested"))), source));
+                    Reject(() => Maintain(Options(("backup", Path.Combine(alias, "nested"))), source));
+                    Reject(() => Maintain(Options(("backup-live", Path.Combine(alias, "nested"))), source));
                     Directory.Delete(alias);
                     var invalid = Path.Combine(root, "linked-key");
                     CopyBackup(backup, invalid);
                     var key = Directory.EnumerateFiles(Path.Combine(invalid, "keys")).First();
                     File.Delete(key);
                     File.CreateSymbolicLink(key, Directory.EnumerateFiles(Path.Combine(backup, "keys")).First());
-                    Reject(() => StateMaintenance.Run(Options(("restore", invalid)), empty));
+                    Reject(() => Maintain(Options(("restore", invalid)), empty));
                     File.Delete(key);
                     Check(!Directory.EnumerateFileSystemEntries(empty).Any(), "Unsafe key left partial restored state.");
                 }
@@ -241,7 +249,7 @@ public static class StateMaintenanceChecks
                         var target = Path.Combine(root, "fifo-target");
                         if (operation == "restore") Directory.CreateDirectory(target);
                         var configuration = Options((operation, operation == "restore" ? invalid : target));
-                        var rejection = Task.Run(() => Reject(() => StateMaintenance.Run(configuration,
+                        var rejection = Task.Run(() => Reject(() => Maintain(configuration,
                             operation == "restore" ? target : invalid)));
                         Check(rejection.Wait(TimeSpan.FromSeconds(5)), $"Maintenance blocked opening a {defect} FIFO.");
                         Check(!Directory.Exists(target) || !Directory.EnumerateFileSystemEntries(target).Any(),
@@ -257,8 +265,8 @@ public static class StateMaintenanceChecks
             var failedBackup = Path.Combine(root, "failed-backup");
             var sourceKey = Directory.EnumerateFiles(Path.Combine(source, "keys")).First();
             File.WriteAllText(sourceKey, "<invalid/>");
-            Reject(() => StateMaintenance.Run(Options(("backup", failedBackup)), source));
-            Reject(() => StateMaintenance.Run(Options(("backup-live", failedBackup)), source));
+            Reject(() => Maintain(Options(("backup", failedBackup)), source));
+            Reject(() => Maintain(Options(("backup-live", failedBackup)), source));
             Check(!Directory.Exists(failedBackup) && !Directory.EnumerateDirectories(root, ".panelhaven-state-*").Any(),
                 "Failed maintenance published a destination or leaked staged private data.");
         }

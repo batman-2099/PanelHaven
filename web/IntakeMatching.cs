@@ -46,6 +46,8 @@ public static class IntakeMatching
         var volume = volumeMatch.Success ? Integer(volumeMatch.Groups[1].Value) : Integer(Field("Volume"));
         name = Regex.Replace(name, VolumePattern, " ", Options);
         var yearMatch = Regex.Match(name, @"[\[(]((?:19|20)\d{2})[\])]", Options);
+        if (!yearMatch.Success)
+            yearMatch = Regex.Match(name, @"\((?:January|February|March|April|May|June|July|August|September|October|November|December), ((?:19|20)\d{2})\)", Options);
         var year = yearMatch.Success ? Integer(yearMatch.Groups[1].Value) : null;
         name = Regex.Replace(name, @"\([^)]*\)|\[[^\]]*\]", " ", Options).Trim();
         // Infer a bare year only when no explicit year disambiguates the series and issue.
@@ -123,6 +125,22 @@ public static class IntakeMatching
     {
         if (hint < 1000) return volume.Ordinal;
         return int.TryParse(volume.StartYear, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
+    }
+
+    internal static IntakeMatches Matches(IntakeHints hints, IEnumerable<IntakeCandidate> candidates, List<string> warnings, int? limit = null)
+    {
+        var ordered = candidates.DistinctBy(candidate => candidate.IssueId).OrderByDescending(candidate => candidate.Score)
+            .ThenByDescending(candidate => int.TryParse(candidate.StartYear, out var start) && start is >= 1 and <= 9999 ? start : 0)
+            .ThenBy(candidate => candidate.VolumeId).ThenBy(candidate => candidate.IssueId);
+        var ranked = (limit is { } count ? ordered.Take(count) : ordered).ToArray();
+        if (ranked.Length == 0) warnings.Add("No candidates found. Refine the editable hints and retry; no metadata was changed.");
+        else
+        {
+            if (ranked[0].Score < 70) warnings.Add("Low-confidence match: important hints are absent or disagree. Check every proposed field.");
+            if (ranked.Length > 1 && ranked[0].Score - ranked[1].Score <= 5)
+                warnings.Add("Ambiguous match: leading candidates have similar scores. Compare their series, dates and publisher before approving.");
+        }
+        return new(hints, ranked, warnings);
     }
 
     public static IntakeCandidate Rank(IntakeHints hints, MetadataVolume volume, ProviderIssue issue)

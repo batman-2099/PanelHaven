@@ -103,10 +103,10 @@ public sealed partial class LibraryStore
             if (row is null || row.Page < 0 || row.Page >= catalog.Count || !seen.Add(row.Page))
                 throw new ArgumentException("Page indices must be unique and within the physical page count.");
             pages.TryGetValue(row.Page, out var page);
-            var type = string.IsNullOrEmpty(row.Type) ? null : row.Type;
-            var bookmark = string.IsNullOrEmpty(row.Bookmark) ? null : row.Bookmark;
+            var type = row.Type;
+            var bookmark = row.Bookmark;
             // Existing legacy values may be retained while editing another attribute, but never introduced.
-            if (type is not null && type != page?.Attribute("Type")?.Value && !EditablePageTypes.Contains(type, StringComparer.Ordinal))
+            if (!string.IsNullOrEmpty(type) && type != page?.Attribute("Type")?.Value && !EditablePageTypes.Contains(type, StringComparer.Ordinal))
                 throw new ArgumentException("Invalid page type.");
             if (bookmark != page?.Attribute("Bookmark")?.Value)
             {
@@ -117,6 +117,8 @@ public sealed partial class LibraryStore
             void Patch(string field, string? value)
             {
                 var before = page?.Attribute(field)?.Value;
+                // Round-trip untouched legacy blanks; an empty replacement clears a populated attribute.
+                if (value == "" && before != "") value = null;
                 if (before == value) return;
                 page ??= EnsureMetadataPage(document.Root!, pages, row.Page);
                 page.SetAttributeValue(field, value);

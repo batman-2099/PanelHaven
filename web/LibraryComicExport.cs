@@ -116,10 +116,10 @@ public sealed partial class LibraryStore
             PatchScalar(metadataRoot, "PreferredFrontCover", positions[physical].ToString(CultureInfo.InvariantCulture));
         }
         PatchScalar(metadataRoot, "PageCount", count.ToString(CultureInfo.InvariantCulture));
-        // Legacy-only imports may have copied reading state into ComicInfo; extension namespaces remain shared metadata.
+        // Legacy projections can contain reading state and stale custom values. Only ComicBook carries current custom values.
         metadataRoot.Elements().Where(element => element.Name.Namespace == metadataRoot.Name.Namespace
             && element.Name.LocalName is "CurrentPage" or "LastPageRead" or "ReadPercentage" or "ReadTime" or "ReadCount"
-                or "OpenedTime" or "OpenedCount" or "LastOpenedTime" or "LastReadTime").Remove();
+                or "OpenedTime" or "OpenedCount" or "LastOpenedTime" or "LastReadTime" or "CustomValuesStore").Remove();
         var metadata = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
             ["ComicInfo.xml"] = Encoding.UTF8.GetBytes(SerializeMetadata(document))

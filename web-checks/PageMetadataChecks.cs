@@ -133,8 +133,20 @@ public static class PageMetadataChecks
             Check(store.GetPageInfo(id).Single(page => page.Page == 0) == new ReaderPageInfo(0, "BackCover", 256, "Edited"),
                 "Reader did not immediately reflect edited page metadata.");
             PrivateState();
+            var beforeBlank = CatalogXml();
+            var blank = beforeBlank.Replace("Type=\"Story\" Bookmark=\"Untouched\"", "Type=\"\" Bookmark=\"\"");
+            foreach (var row in new[] { new PageMetadataRow(1, "Story", ""), new PageMetadataRow(1, "", "Updated") })
+            {
+                SetXml(blank);
+                preview = store.PreviewPageMetadata(id, new(store.GetPageMetadata(id).Revision, [row]));
+                saved = store.EditPageMetadata(id, new(preview.Revision, [row]));
+                Check(preview.Changes.Count == 1 && saved.Pages[1] == row
+                    && (long)Sql("SELECT fields FROM page_metadata_edits WHERE book_id=$id AND page=1")! == (row.Type == "" ? 2 : 1),
+                    "Editing one attribute cleared a legacy blank or marked it for write-back.");
+                Sql("DELETE FROM page_metadata_edits WHERE book_id=$id AND page=1");
+            }
             var longBookmark = new string('x', 201);
-            SetXml(CatalogXml().Replace("Bookmark=\"Untouched\"", $"Bookmark=\"{longBookmark}\""));
+            SetXml(beforeBlank.Replace("Bookmark=\"Untouched\"", $"Bookmark=\"{longBookmark}\""));
             var legacyTypeOnly = new[] { new PageMetadataRow(1, "Other", longBookmark) };
             loaded = store.GetPageMetadata(id);
             noOp = store.PreviewPageMetadata(id, new(loaded.Revision, [loaded.Pages[1]]));

@@ -291,7 +291,8 @@ public sealed partial class LibraryStore
         return file.Identity;
     }
 
-    private FileMovePlan PlanFileMove(SqliteConnection db, string id, string destination, CancellationToken cancellationToken, bool allowNoOp = false, bool useRequestedFolder = false)
+    private FileMovePlan PlanFileMove(SqliteConnection db, string id, string destination, CancellationToken cancellationToken,
+        bool allowNoOp = false, bool useRequestedFolder = false, string? preflightHash = null)
     {
         var catalog = ReadArchiveCatalog(db, null, id);
         RefusePendingFileOperation(db, id);
@@ -319,14 +320,20 @@ public sealed partial class LibraryStore
         var security = ArchiveWritePermissions(sourceRoot, catalog.Path, preserveInode: sameDevice);
         var identity = FileIdentity(catalog.Path);
         using var source = OpenArchive(sourceRoot, catalog.Path);
-        using var archive = new ComicArchive(source, catalog.Path, cancellationToken);
-        var metadata = archive.ReadMetadata(cancellationToken);
-        if (metadata.Info is not null) ReadXml(metadata.Info, "ComicInfo", cancellationToken);
-        if (metadata.Book is not null) ReadXml(metadata.Book, "ComicBook", cancellationToken);
+        var pageCountChanged = false;
+        if (preflightHash is null)
+        {
+            using var archive = new ComicArchive(source, catalog.Path, cancellationToken);
+            var metadata = archive.ReadMetadata(cancellationToken);
+            if (metadata.Info is not null) ReadXml(metadata.Info, "ComicInfo", cancellationToken);
+            if (metadata.Book is not null) ReadXml(metadata.Book, "ComicBook", cancellationToken);
+            pageCountChanged = archive.Pages.Count != catalog.PageCount;
+        }
         var hash = ArchiveHash(source, cancellationToken);
+        if (preflightHash is not null && hash != preflightHash) throw new FileOperationConflictException();
         var conflicts = new List<string>();
         if (hash != catalog.Hash) conflicts.Add("Source content differs from the catalog. Restore the cataloged file or update its modification time and rescan before organizing it.");
-        if (archive.Pages.Count != catalog.PageCount) conflicts.Add("Comicbook page count changed; rescan before organizing it.");
+        if (pageCountChanged) conflicts.Add("Comicbook page count changed; rescan before organizing it.");
         var noOp = catalog.Path.Equals(destination, PathComparison);
         if (noOp && !allowNoOp) conflicts.Add("Source and destination are the same path.");
         else if (!noOp && FileEntryExists(destination)) conflicts.Add("Destination already exists; files are never overwritten.");
@@ -395,14 +402,17 @@ public sealed partial class LibraryStore
     }
 
     // The caller owns scanLock; bulk preflight and all of its serial moves share the same reservation.
-    private FileOperationResult ApplyFileMoveLocked(string id, string destination, string expectedRevision, CancellationToken cancellationToken, out FileOperationResult? committed, bool useRequestedFolder = false)
+    private FileOperationResult ApplyFileMoveLocked(string id, string destination, string expectedRevision,
+        CancellationToken cancellationToken, out FileOperationResult? committed, BulkFileMoveRow? preflight = null)
     {
         committed = null;
         FileJournal? journal = null;
         try
         {
             using var db = Open();
-            var plan = PlanFileMove(db, id, destination, cancellationToken, useRequestedFolder: useRequestedFolder);
+            // Bulk preflight decoded these bytes under scanLock. The row revision also binds the catalog page count.
+            var plan = PlanFileMove(db, id, destination, cancellationToken,
+                useRequestedFolder: preflight is not null, preflightHash: preflight?.SourceHash);
             if (!plan.Preview.CanApply || plan.Preview.Revision != expectedRevision) throw new FileOperationConflictException();
             journal = new(Guid.NewGuid().ToString("N"), id, DateTimeOffset.UtcNow.ToString("O"), plan.Catalog.Path, plan.Destination,
                 plan.Preview.SourceHash, "pending", false, plan.SourceIdentity, plan.SameDevice ? plan.SourceIdentity : null,

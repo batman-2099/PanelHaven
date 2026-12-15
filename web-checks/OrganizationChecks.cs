@@ -349,6 +349,8 @@ public static class OrganizationChecks
             Reject<KeyNotFoundException>(() => store.GetList(admin.Id, smart.Id));
             Reject<KeyNotFoundException>(() => store.ListBooks(admin.Id, null, listId: smart.Id));
 
+            var group = store.ListGroups(owner.Id, null, "series").Items.Single(item => item.Key == "One");
+            Check(group is { Count: 3, Unread: 1, InProgress: 1, Completed: 1, CompletionPercent: 33 }, "Series statistics did not partition books or floor completed-book percentage.");
             var extraText = new[] { "Colorist", "Inker", "Letterer", "CoverArtist", "Editor", "LanguageISO", "Format", "AgeRating" };
             var extraNumbers = new[] { "Volume", "Count", "Month", "Day" };
             const string literalMetadata = "%_\\' OR 1=1 --";
@@ -430,8 +432,10 @@ public static class OrganizationChecks
                 && JsonSerializer.Serialize(JsonSerializer.Deserialize<SmartListPreview>(webTree, jsonOptions), jsonOptions) == webTree,
                 "Nested rule JSON did not preserve the exclusive group/leaf contract.");
             store.UpdateList(owner.Id, smart.Id, smartEdit with { Match = previewEdit.Match, Rules = previewEdit.Rules });
-            var group = store.ListGroups(owner.Id, null, "series").Items.Single(item => item.Key == "One");
-            Check(group is { Count: 3, Unread: 1, InProgress: 1, Completed: 1, CompletionPercent: 33 }, "Series statistics did not partition books or floor completed-book percentage.");
+            var runs = store.ListGroups(owner.Id, null, "series").Items.Where(item => item.Key == "One").ToList();
+            Check(runs.Count == 2 && runs.Any(item => item is { Volume: 2, Count: 1, InProgress: 1 })
+                && runs.Any(item => item is { Volume: null, Count: 2, Completed: 1, Unread: 1 }),
+                "Editing Volume did not move the book's private statistics to its own stack.");
             Check(store.ListGroups(admin.Id, null, "series").Items.All(item => item.Unread == item.Count && item.Completed == 0 && item.InProgress == 0),
                 "Series statistics leaked private progress.");
             foreach (var listId in new[] { "legacy-list", smart.Id })
@@ -442,7 +446,8 @@ public static class OrganizationChecks
                 for (var page = 1; page <= groups.Total; page++)
                 foreach (var item in store.ListGroups(owner.Id, "marker", "series", page, 1, status, "Press", listId, availability, 5).Items)
                 {
-                    var members = store.ListBooks(owner.Id, "marker", status: status, publisher: "Press", listId: listId, availability: availability, groupBy: "series", groupKey: item.Key, rating: 5);
+                    var members = store.ListBooks(owner.Id, "marker", status: status, publisher: "Press", listId: listId, availability: availability,
+                        groupBy: "series", groupKey: item.Key, groupVolume: item.Volume ?? -1, rating: 5);
                     Check(item.Count == members.Total && item.Unread == members.Items.Count(book => !book.Started)
                         && item.InProgress == members.Items.Count(book => book.Started && !book.Completed)
                         && item.Completed == members.Items.Count(book => book.Completed)

@@ -181,8 +181,12 @@ public sealed partial class LibraryStore
         using var transaction = db.BeginTransaction(deferred: true);
         var gaps = new List<MissingIssueReport>();
         foreach (var location in new[] { "library", "archived", "unsorted" })
-            foreach (var (series, gap) in ReadMissingIssues(db, transaction, location, ignored: ignored))
+        {
+            using var command = Command(db, "");
+            command.Transaction = transaction;
+            foreach (var (series, gap) in ReadMissingIssues(command, LocationFilter(command, location), ignored: ignored))
                 gaps.Add(new(series, location, gap.First, gap.Last, gap.Volume));
+        }
         page = Math.Min(page, Math.Max(1, (int)((gaps.Count + (long)pageSize - 1) / pageSize)));
         var offset = (page - 1) * pageSize;
         var result = new MissingIssueReportPage(gaps.GetRange(offset, Math.Min(pageSize, gaps.Count - offset)),

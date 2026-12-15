@@ -23,12 +23,15 @@
     return originalFetch(input, options);
   };
   try {
-  const hash = $('library-location').value === 'unsorted' ? '#unsorted' : '#library';
-  if (location.hash !== hash) location.hash = hash;
-  await waitFor(() => $('books').getAttribute('aria-busy') !== 'true' && history.state?.catalog?.hash === hash);
+  await waitFor(() => !$('books').hasAttribute('aria-busy') && history.state?.catalog?.hash === location.hash);
   for (const entry of report.items.filter((row, index, rows) => rows.findIndex(other =>
     other.location === row.location && other.series === row.series && other.volume === row.volume) === index)) {
-    const runLabel = `${entry.series} · ${entry.volume === null ? "Volume unknown" : `Vol. ${entry.volume}`}`;
+    const volumeLabel = entry.volume === null ? "Volume unknown" : `Vol. ${entry.volume}`;
+    const matchesRun = row => {
+      const label = row.querySelector('h3')?.textContent;
+      return label?.endsWith(volumeLabel) && label.slice(0, -volumeLabel.length).replace(/[,·]\s*$/, '').trimEnd() === entry.series
+        && row.querySelector('p.muted')?.textContent.toLowerCase() === entry.location;
+    };
     const expectedFilter = { match: "all", rules: [{
       field: "Volume", operator: entry.volume === null ? "isEmpty" : "equals", value: entry.volume === null ? "" : String(entry.volume)
     }] };
@@ -55,11 +58,8 @@
     $('maintenance').click();
     $('maintenance-kind').value = 'missing-issues';
     $('maintenance-kind').dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => !previousRows?.isConnected &&
-      [...$('maintenance-items').children].some(row => row.querySelector('h3')?.textContent === runLabel
-        && row.querySelector('p.muted')?.textContent.toLowerCase() === entry.location));
-    const row = [...$('maintenance-items').children].find(row => row.querySelector('h3')?.textContent === runLabel
-      && row.querySelector('p.muted')?.textContent.toLowerCase() === entry.location);
+    await waitFor(() => !previousRows?.isConnected && [...$('maintenance-items').children].some(matchesRun));
+    const row = [...$('maintenance-items').children].find(matchesRun);
     assert(row, "Expected report row is absent.");
     const find = row.querySelector('a');
     const search = new URL(find.href);
@@ -79,7 +79,7 @@
       $('books').getAttribute('aria-busy') !== 'true' && history.state?.catalog &&
       history.state.catalog !== previousCatalog && history.state.catalog.groupKey === entry.series &&
       history.state.catalog.location === entry.location);
-    assert($('library-location').value === entry.location && $('group-label').textContent === entry.series
+    assert(catalogQuery?.get('location') === entry.location && $('group-label').textContent === entry.series
       && !$('group-navigation').hidden, "Report opened the wrong series or location.");
     assert($('search').value === '' && $('book-status').value === 'all' && $('book-sort').value === 'number'
       && $('reading-list').value === '' && $('sort-direction').value === 'asc'
@@ -104,6 +104,26 @@
         "A missing-issue card must search its own issue, not the neighboring existing issue.");
     }
   }
+  $('books').querySelector('.book-details').click();
+  await waitFor(() => $('details-dialog').open && !$('edit-metadata').hidden);
+  $('edit-metadata').click();
+  await waitFor(() => !$('metadata-view').hidden && !$('metadata-controls').disabled);
+  const draft = $('metadata-fields').querySelector('[data-field="Title"] .apply-change');
+  draft.click();
+  const previousRow = $('maintenance-items').firstElementChild;
+  $('maintenance').click();
+  await waitFor(() => $('maintenance-dialog').open && !previousRow?.isConnected && $('maintenance-items').querySelector('button'));
+  const originalConfirm = window.confirm;
+  try {
+    let asked = false;
+    window.confirm = () => { asked = true; return false; };
+    $('maintenance-items').querySelector('button').click();
+    assert(asked && $('maintenance-dialog').open && draft.checked && draft.isConnected,
+      'View series did not protect the unsaved metadata draft.');
+    window.confirm = () => true;
+    $('maintenance-items').querySelector('button').click();
+    await waitFor(() => !$('library-view').hidden && !$('maintenance-dialog').open && !$('books').hasAttribute('aria-busy'));
+  } finally { window.confirm = originalConfirm; }
   } finally { window.fetch = originalFetch; }
   console.log('PASS: report buttons open exact series, volumes and locations, replace conflicting filters, and focus results.');
 })();

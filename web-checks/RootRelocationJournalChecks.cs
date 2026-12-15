@@ -70,11 +70,12 @@ public static class RootRelocationJournalChecks
             {
                 var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["relocate-from"] = source, ["relocate-to"] = destination, ["apply-relocation"] = apply ? "true" : null
+                    ["relocate-from"] = source, ["relocate-to"] = destination, ["apply-relocation"] = apply ? "true" : null,
+                    ["Libraries:0"] = destination, ["Libraries:1"] = outside
                 }).Build();
                 var previous = Console.Out;
                 using var output = new StringWriter();
-                try { Console.SetOut(output); RelocateCatalog.Run(config, state, [destination, outside]); }
+                try { Console.SetOut(output); StateMaintenance.Run(config, state, directory); }
                 finally { Console.SetOut(previous); }
                 return output.ToString();
             }

@@ -309,23 +309,27 @@ public static class GroupChecks
                 "Unignore did not restore every series gap.");
             Reject<ArgumentException>(() => store.SetMissingIssueIgnored("", true));
             Reject<ArgumentException>(() => store.SetMissingIssueIgnored(new string('x', 16385), true));
+            // Put gaps on both sides of the same variants so ID order cannot satisfy both directions.
+            store.EditMetadata(all[3].Id, new(new() { ["Number"] = "40" }));
             foreach (var direction in new[] { "asc", "desc" })
             {
                 var gaps = Enumerable.Range(1, 6).SelectMany(page => store.ListBooks("alice", null,
                     page, 1, "number", direction, groupBy: "series", groupKey: "Gap checks").MissingIssues).ToArray();
-                Check(gaps.Length == 2 && gaps.Any(gap => gap.First == 37 && gap.Last == 37),
-                    "Page boundaries lost or duplicated missing issues.");
+                Check(gaps.Length == 3 && gaps.Single(gap => gap.First == (direction == "asc" ? 37 : 39)).BeforeBookId
+                    == all[direction == "asc" ? 4 : 2].Id, "Page boundaries lost a gap or placed it after the first number variant.");
+                var ordered = store.ListBooks("alice", null, sort: "number", direction: direction, groupBy: "series", groupKey: "Gap checks");
                 foreach (var gap in gaps)
                 {
-                    var anchor = numbered.Items.Single(book => book.Id == gap.BeforeBookId);
+                    var anchor = ordered.Items.Single(book => book.Id == gap.BeforeBookId);
                     Check(int.Parse(anchor.Number) == (direction == "asc" ? gap.Last + 1 : gap.First - 1),
                         "Missing issues were attached to the wrong side of descending or ascending results.");
                 }
             }
+            store.EditMetadata(all[3].Id, new(new() { ["Number"] = "39" }));
             var filteredGaps = store.ListBooks("alice", all[2].Title, sort: "number",
                 groupBy: "series", groupKey: "Gap checks").MissingIssues;
-            Check(filteredGaps.All(gap => gap.First == 37 && gap.Last == 37),
-                "Search-hidden issues were falsely marked missing.");
+            Check(filteredGaps is [{ First: 37, Last: 37, BeforeBookId: var filteredId }] && filteredId == all[2].Id,
+                "Search hid the visible variant's gap or falsely marked owned issues missing.");
             Check(store.ListBooks("alice", null).MissingIssues.Count == 0
                 && store.ListBooks("alice", null, groupBy: "publisher", groupKey: "Press").MissingIssues.Count == 0,
                 "Placeholders escaped series drilldown.");

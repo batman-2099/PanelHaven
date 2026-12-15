@@ -5,19 +5,14 @@ namespace PanelHaven.Web;
 
 public static class DeploymentSecurity
 {
-    // Call before AddCookie; the return value selects Always vs SameAsRequest cookie security.
-    // Environment: Deployment__RequireHttps=true, Deployment__AllowedHosts__0=comics.example.com,
-    // and (only behind a proxy) Deployment__KnownProxies__0=127.0.0.1. Lists use indexed keys.
-    public static bool Configure(IServiceCollection services, IConfiguration configuration)
+    internal static (string[] Hosts, List<IPAddress> Proxies) Validate(bool requireHttps, string[] hosts, string[] proxyValues)
     {
-        var requireHttps = configuration.GetValue<bool>("Deployment:RequireHttps");
-        var hosts = ReadList(configuration, "AllowedHosts");
-        var proxyValues = ReadList(configuration, "KnownProxies");
         if (requireHttps && hosts.Length == 0)
             throw new InvalidOperationException("Deployment:AllowedHosts must explicitly list hosts when HTTPS is required.");
         if (!requireHttps && proxyValues.Length != 0)
             throw new InvalidOperationException("Deployment:KnownProxies requires Deployment:RequireHttps=true; local mode never trusts forwarded headers.");
 
+        var normalizedHosts = hosts;
         for (var index = 0; index < hosts.Length; index++)
         {
             var host = hosts[index];
@@ -31,7 +26,10 @@ public static class DeploymentSecurity
                 var normalized = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
                 if (normalized.Equals(IPAddress.Any) || normalized.Equals(IPAddress.IPv6Any))
                     throw new InvalidOperationException("Deployment:AllowedHosts must not contain wildcard listen addresses.");
-                hosts[index] = kind == UriHostNameType.IPv6 ? $"[{address}]" : address.ToString();
+                var canonical = kind == UriHostNameType.IPv6 ? $"[{address}]" : address.ToString();
+                if (canonical == host) continue;
+                if (ReferenceEquals(normalizedHosts, hosts)) normalizedHosts = (string[])hosts.Clone();
+                normalizedHosts[index] = canonical;
             }
         }
 
@@ -46,6 +44,15 @@ public static class DeploymentSecurity
                 throw new InvalidOperationException("Deployment:KnownProxies requires individual unicast IP addresses.");
             proxies.Add(address);
         }
+
+        return (normalizedHosts, proxies);
+    }
+
+    // Call before AddCookie; the return value selects Always vs SameAsRequest cookie security.
+    public static bool Configure(IServiceCollection services, IConfiguration configuration)
+    {
+        var requireHttps = configuration.GetValue<bool>("Deployment:RequireHttps");
+        var (hosts, proxies) = Validate(requireHttps, ReadList(configuration, "AllowedHosts"), ReadList(configuration, "KnownProxies"));
 
         // PostConfigure also overrides the platform's opt-in automatic forwarding defaults.
         services.PostConfigure<ForwardedHeadersOptions>(options =>

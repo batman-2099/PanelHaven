@@ -177,7 +177,7 @@ public sealed partial class LibraryStore
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     completed.Add(ApplyFileMoveLocked(row.BookId, FileDestination(new(row.RootIndex, row.Folder, row.FileName)),
-                        row.Revision, cancellationToken, out committed, useRequestedFolder: true));
+                        row.Revision, cancellationToken, out committed, row));
                 }
                 catch (Exception exception) when (IsArchiveError(exception)
                     || exception is FileOperationConflictException or SqliteException or KeyNotFoundException or OperationCanceledException)

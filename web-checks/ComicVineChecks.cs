@@ -89,12 +89,14 @@ internal static class ComicVineChecks
             Check(handler.Calls == 3, "Invalid input reached Comic Vine.");
         }
 
-        foreach (var searchFirst in new[] { false, true })
+        foreach (var search in new[] { "none", "missing", "null" })
         {
             var fallback = new Handler(request => request.RequestUri!.AbsolutePath switch
             {
                 "/api/search/" => Json(new { status_code = 1, number_of_total_results = 1,
-                    results = new[] { new { id = 12, name = "Incomplete", site_detail_url = volumeUrl } } }),
+                    results = search == "null"
+                        ? new object[] { new { id = 12, name = "Incomplete", start_year = (string?)null, publisher = (object?)null, site_detail_url = volumeUrl } }
+                        : new object[] { new { id = 12, name = "Incomplete", site_detail_url = volumeUrl } } }),
                 "/api/issue/4000-34/" => Json(new { status_code = 1,
                     results = new { id = 34, volume = new { id = 12 }, site_detail_url = issueUrl } }),
                 "/api/volume/4050-12/" => Json(new { status_code = 1,
@@ -102,10 +104,10 @@ internal static class ComicVineChecks
                 _ => throw new Exception("Unexpected provider resource.")
             });
             using var provider = new ComicVine(key, fallback);
-            if (searchFirst) await provider.VolumesAsync("Example", 0);
+            if (search != "none") await provider.VolumesAsync("Example", 0);
             var metadata = await provider.MetadataAsync(34, 12, intake: true);
             Check(metadata.Fields["Series"] == "Example" && metadata.Fields["Publisher"] == "Publisher"
-                && metadata.Fields["Volume"] == "1999" && fallback.Calls == (searchFirst ? 3 : 2),
+                && metadata.Fields["Volume"] == "1999" && fallback.Calls == (search == "none" ? 2 : 3),
                 "Missing or incomplete search data must fetch full volume details.");
         }
 
@@ -167,22 +169,28 @@ internal static class ComicVineChecks
             var metadata = await provider.MetadataAsync(34, 12);
             Check(metadata.Fields.Count == 1 && metadata.Fields["Web"] == issueUrl, "Absent metadata became empty replacements or invented dates.");
         }
-        using (var provider = new ComicVine(key, new Handler(request => request.RequestUri!.AbsolutePath switch
+        var mixed = new Handler(request => request.RequestUri!.AbsolutePath switch
         {
             "/api/search/" => Json(new { status_code = 1, number_of_total_results = 1, results = new[] {
-                new { id = 12, name = "Example Vol. 2", start_year = "2020", publisher = new { name = "Publisher" }, site_detail_url = volumeUrl } } }),
+                new { id = 12, name = "Example Vol. 2", start_year = "1999", publisher = new { name = "Old Publisher" }, site_detail_url = volumeUrl } } }),
             "/api/volume/4050-12/" => Json(new { status_code = 1, results = new {
                 id = 12, name = "Example Vol. 2", start_year = "2020", publisher = new { name = "Publisher" } } }),
             "/api/issues/" => Json(new { status_code = 1, number_of_total_results = 1, results = new[] {
                 new { id = 34, name = "Title", issue_number = "1", cover_date = "2025-01-01", site_detail_url = issueUrl } } }),
+            "/api/issue/4000-34/" => Json(new { status_code = 1,
+                results = new { id = 34, volume = new { id = 12 }, site_detail_url = issueUrl } }),
             _ => throw new Exception("Unexpected ordinal mapping request.")
-        })))
+        });
+        using (var provider = new ComicVine(key, mixed))
         {
             var volumes = await provider.VolumesAsync("Example", 0);
             Check(volumes.Results.Single().Ordinal == 2, "Explicit Comic Vine name ordinal was not mapped.");
             var result = await provider.MatchIntakeAsync(new IntakeHints(volumeUrl, "1", 2025, 2, "Publisher"));
             Check(result.Candidates.Single().Score == 100 && result.Candidates[0].Reason.Contains("volume matches")
                 && result.Candidates[0].Provider == "comicvine", "Exact URL lost explicit ordinal ranking or provider identity.");
+            var metadata = await provider.MetadataAsync(34, 12, intake: true);
+            Check(metadata.Fields["Publisher"] == "Publisher" && metadata.Fields["Volume"] == "2020" && mixed.Calls == 4,
+                "Acceptance used the earlier search summary instead of the cached exact volume or repeated the lookup.");
         }
         await ComicVineIntakeMatchingChecks.RunAsync();
     }

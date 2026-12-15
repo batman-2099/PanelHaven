@@ -347,8 +347,8 @@ public sealed partial class LibraryStore
         using var transaction = db.BeginTransaction(deferred: true);
         using var command = Command(db, "", ("$user", user));
         command.Transaction = transaction;
-        var filter = BookFrom + " WHERE " + SmartListFilter(command, edit.Match, edit.Rules)
-            + " AND " + LocationFilter(command, "library");
+        var area = LocationFilter(command, "library");
+        var filter = BookFrom + " WHERE " + area + " AND " + SmartListFilter(command, edit.Match, edit.Rules, area);
         var result = ReadBookPage(command, filter, "b.series COLLATE NOCASE ASC", page, pageSize);
         transaction.Commit();
         return result;
@@ -667,7 +667,7 @@ public sealed partial class LibraryStore
         transaction.Commit();
     }
 
-    private string ListMembershipFilter(SqliteCommand command, NativeList list)
+    private string ListMembershipFilter(SqliteCommand command, NativeList list, string area)
     {
         if (list.Kind == "manual")
         {
@@ -675,10 +675,10 @@ public sealed partial class LibraryStore
             return "EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id=$list AND lb.book_id=b.id)";
         }
         ValidateSmartRules(list.Match, list.Rules);
-        return SmartListFilter(command, list.Match, list.Rules);
+        return SmartListFilter(command, list.Match, list.Rules, area);
     }
 
-    private string SmartListFilter(SqliteCommand command, string match, ListRule[] listRules)
+    private string SmartListFilter(SqliteCommand command, string match, ListRule[] listRules, string area)
     {
         var parameterPrefix = "$rule" + command.Parameters.Count + "_";
         var parameterIndex = 0;
@@ -705,23 +705,8 @@ public sealed partial class LibraryStore
                 }
                 return (rule.Operator is "notEquals" or "isEmpty" ? "NOT " : "") + membership + ")";
             }
-            string? seriesColumn = null;
-            if (rule.Field is "SeriesReadStatus" or "HasMissingIssues")
-            {
-                var archived = LocationFilter(command, "archived", parameter + "Archived");
-                var unsorted = LocationFilter(command, "unsorted", parameter + "Unsorted");
-                var seriesWhere = "s.series=b.series AND trim(b.series)<>'' AND (" + archived + ")=("
-                    + archived.Replace("b.path", "s.path", StringComparison.Ordinal) + ") AND (" + unsorted + ")=("
-                    + unsorted.Replace("b.path", "s.path", StringComparison.Ordinal) + ")";
-                if (rule.Field == "HasMissingIssues")
-                    seriesWhere += " AND metadata_scalar(s.info_xml,'Volume') IS metadata_scalar(b.info_xml,'Volume')";
-                seriesColumn = rule.Field == "SeriesReadStatus"
-                    ? "(SELECT CASE WHEN COUNT(*)=0 THEN NULL WHEN COUNT(sp.book_id)=0 THEN 'unread'"
-                        + " WHEN SUM(COALESCE(sp.completed,0))=COUNT(*) THEN 'completed' ELSE 'in-progress' END"
-                        + " FROM books s LEFT JOIN progress sp ON sp.book_id=s.id AND sp.user_id=$user WHERE " + seriesWhere + ")"
-                    : "(SELECT CASE WHEN MAX(rule_whole_issue(s.number))-MIN(rule_whole_issue(s.number))+1"
-                        + ">COUNT(DISTINCT rule_whole_issue(s.number)) THEN 'yes' ELSE 'no' END FROM books s WHERE " + seriesWhere + ")";
-            }
+            // IN needs a non-null key for the unknown-volume run.
+            const string run = "b.series,COALESCE(" + VolumeColumn + ",-1)";
             var column = rule.Field switch
             {
                 "Title" => "b.title", "Series" => "b.series", "Number" => "b.number", "Publisher" => "b.publisher",
@@ -731,7 +716,18 @@ public sealed partial class LibraryStore
                 "DaysSinceRead" => "max(0,(unixepoch()-p.updated_at)/86400)",
                 "AddedDate" => "date(b.added_at,'unixepoch')",
                 "FileSizeMB" => "b.file_size/1048576.0", "FileType" => "rule_file_type(b.path)",
-                "SeriesReadStatus" or "HasMissingIssues" => seriesColumn!,
+                // CASE keeps SQLite from expanding row-value IN into two scans of the grouped runs.
+                "HasMissingIssues" => $"""
+                    (CASE WHEN ({run}) IN (
+                        SELECT {run} FROM books b WHERE trim(b.series)<>'' AND {area}
+                        GROUP BY 1,2 HAVING MAX(rule_whole_issue(b.number))-MIN(rule_whole_issue(b.number))+1
+                            >COUNT(DISTINCT rule_whole_issue(b.number)))
+                    THEN 'yes' ELSE 'no' END)
+                    """,
+                "SeriesReadStatus" => "(SELECT CASE WHEN COUNT(*)=0 THEN NULL WHEN COUNT(sp.book_id)=0 THEN 'unread'"
+                    + " WHEN SUM(COALESCE(sp.completed,0))=COUNT(*) THEN 'completed' ELSE 'in-progress' END"
+                    + " FROM books s LEFT JOIN progress sp ON sp.book_id=s.id AND sp.user_id=$user"
+                    + " WHERE s.series=b.series AND trim(b.series)<>'' AND " + area.Replace("b.path", "s.path", StringComparison.Ordinal) + ")",
                 "ReadStatus" => "(CASE WHEN p.book_id IS NULL THEN 'unread' WHEN p.completed=1 THEN 'completed' ELSE 'in-progress' END)",
                 "Location" => "b.location", "Folder" => "b.folder", "Availability" => "b.availability",
                 _ => $"metadata_scalar(b.info_xml,'{field.Name}')"

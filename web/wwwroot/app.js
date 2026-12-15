@@ -735,7 +735,6 @@ function setCatalogLocation(value) {
   }
   const intake = value === "unsorted";
   const label = intake ? "Unsorted" : value === "archived" ? "Archived" : "Library";
-  $("library-location").value = value;
   $("library-title").textContent = intake ? "Unsorted intake" : value === "archived" ? "Archived comicbooks" : "Your library";
   $("library-title").classList.toggle("sr-only", value === "library");
   $("catalog-home").href = $("settings-catalog-back").href = intake ? "#unsorted" : "#library";
@@ -787,7 +786,7 @@ function seriesProgress(book) {
 function rememberCatalogView() {
   if (!session || $("library-view").hidden || !["#library", "#unsorted"].includes(location.hash)) return;
   catalogReturn = {
-    version: 2, username: session.username, hash: location.hash, location: catalogLocation,
+    version: 3, userId: session.id, hash: location.hash, location: catalogLocation,
     page: libraryPage, query: libraryQuery, groupKey, sectionKey, groupLabel, groupOrigin, focus: libraryReturnFocus,
     closedSections: [...closedSections], advancedFilter, discoveryReturn: seriesView() ? discoveryReturn : null,
     filters: Object.fromEntries(catalogControls.map(id => [id, $(id).value]))
@@ -1089,7 +1088,7 @@ function resetScan() {
   scanStatus = null;
   dismissedScanResult = null;
   try {
-    if (session) dismissedScanResult = localStorage.getItem(`panelhaven.dismissed-scan:${session.username}`);
+    if (session) dismissedScanResult = localStorage.getItem(`panelhaven.dismissed-scan:${session.id}`);
   } catch { /* Keep scan controls usable when browser storage is blocked. */ }
   scanBusy = false;
   $("scan-panel").hidden = true;
@@ -1110,7 +1109,7 @@ function scanResultSignature() {
 function rememberScanDismissal(result) {
   dismissedScanResult = result;
   try {
-    localStorage.setItem(`panelhaven.dismissed-scan:${session.username}`, result || "");
+    localStorage.setItem(`panelhaven.dismissed-scan:${session.id}`, result || "");
   } catch { /* The dismissal still applies until this page is reloaded. */ }
 }
 
@@ -1175,6 +1174,7 @@ async function requestScan(action = "status") {
         $("archive-status").textContent = "A library scan finished. Source checks must run again before the next operation.";
       }
       failedCovers.clear();
+      if (currentBook && previous?.revision !== result.revision) invalidateReaderNextIssue(currentBook.id);
       loadLibrary();
       loadPublishers();
       if ($("maintenance-dialog").open) loadMaintenance();
@@ -1233,7 +1233,7 @@ async function loadMaintenance() {
         view.type = "button";
         view.setAttribute("aria-label", `View series: ${runLabel} (${location})`);
         view.addEventListener("click", async () => {
-          if (!leaveServerSettings()) return;
+          if (!leaveServerSettings() || !leaveMetadata()) return;
           const epoch = authEpoch;
           view.disabled = true;
           try {
@@ -2965,7 +2965,7 @@ async function showIntakeRow() {
     if (!state.metadataOnly) {
       const result = await api(`/api/books/${encodeURIComponent(row.id)}/intake-processing`, options);
       if (!current()) return;
-      if (!state.historyOnly && row.initialRevision === undefined) row.initialRevision = result.revision;
+      if (row.initialRevision === undefined) row.initialRevision = result.revision;
       setIntakeProcessing(row, result);
       if (state.historyOnly) {
         $("intake-status").textContent = row.outcome;
@@ -3190,7 +3190,7 @@ function openMetadata(ids, bulk = false) {
   if (session?.role !== "admin" || !ids.length || ids.length > 100 || !leaveMetadata()) return;
   const dialogs = [...document.querySelectorAll("dialog[open]")];
   if (dialogs.some(dialog => !canCloseDialog(dialog.id))) return;
-  const origin = { hash: location.hash, bookId: $("details-dialog").open ? detailBook?.id : null,
+  const origin = { userId: session.id, hash: location.hash, bookId: $("details-dialog").open ? detailBook?.id : null,
     report: $("metadata-report-dialog").open, selection: [...selectedBooks] };
   const hash = `#metadata/${ids.map(encodeURIComponent).join(",")}${bulk ? "?bulk=1" : ""}`;
   cancelIntakeRequest();
@@ -5338,18 +5338,17 @@ function scheduleVisibleProgress() {
   if (!currentBook || leavingReader) return;
   const generation = viewGeneration;
   settleTimer = setTimeout(() => {
-    if (generation !== viewGeneration || leavingReader || document.hidden) return;
-    if (viewAnchor) {
-      if (pages[viewAnchor.page]?.state !== "ready") return;
-      restoreViewAnchor(viewAnchor);
-      viewAnchor = null;
-    }
-    recordVisibleProgress();
+    if (generation === viewGeneration) recordVisibleProgress();
   }, 180);
 }
 
 function recordVisibleProgress() {
-  if (!currentBook || leavingReader || !activePages.length || viewAnchor || document.hidden) return;
+  if (!currentBook || leavingReader || !activePages.length || document.hidden) return;
+  if (viewAnchor) {
+    if (pages[viewAnchor.page]?.state !== "ready") return;
+    restoreViewAnchor(viewAnchor);
+    viewAnchor = null;
+  }
   if (readerPreferences.mode === "spread" && !spreadResolved()) return;
   const stage = $("page-stage");
   const stageBounds = stage.getBoundingClientRect();
@@ -5509,9 +5508,9 @@ async function route(hash, generation, destination, metadataReturn) {
   if (!session || session.mustChangePassword) return;
   const epoch = authEpoch;
   const returned = history.state?.returnCatalog;
-  if (returned?.version === 2 && returned.username === session.username) catalogReturn = returned;
+  if (returned?.version === 3 && returned.userId === session.id) catalogReturn = returned;
   const saved = history.state?.catalog ?? catalogReturn;
-  const catalog = saved?.version === 2 && saved.username === session.username && saved.hash === hash ? saved : null;
+  const catalog = saved?.version === 3 && saved.userId === session.id && saved.hash === hash ? saved : null;
   const match = /^#reader\/([^/?]+)(?:\?location=(library|archived|unsorted))?$/.exec(hash);
   const metadataMatch = /^#metadata\/([a-f0-9]{32}(?:,[a-f0-9]{32}){0,99})(\?bulk=1)?$/i.exec(hash);
   const id = match ? decodeURIComponent(match[1]) : null;
@@ -5531,7 +5530,9 @@ async function route(hash, generation, destination, metadataReturn) {
     $("password-form").reset();
     $("change-password").hidden = false;
     if (metadataMatch && session.role === "admin") {
-      metadataPage ||= { hash, catalog: catalogReturn, origin: history.state?.metadataOrigin ?? { hash: catalogLocation === "unsorted" ? "#unsorted" : "#library" } };
+      const origin = history.state?.metadataOrigin;
+      metadataPage ||= { hash, catalog: catalogReturn, origin: origin?.userId === session.id ? origin
+        : { hash: catalogLocation === "unsorted" ? "#unsorted" : "#library" } };
       await loadMetadataEditor(metadataMatch[1].split(","), !!metadataMatch[2]);
       return;
     }
@@ -5570,7 +5571,7 @@ async function route(hash, generation, destination, metadataReturn) {
         window.scrollTo(0, 0);
         return;
       }
-      setCatalogLocation(catalog?.location ?? (hash === "#unsorted" ? "unsorted" : $("library-location").value === "archived" ? "archived" : "library"));
+      setCatalogLocation(catalog?.location ?? (hash === "#unsorted" ? "unsorted" : catalogLocation === "archived" ? "archived" : "library"));
       if (catalog) {
         await Promise.all([loadLists(), loadPublishers()]);
         if (epoch !== authEpoch || generation !== routeGeneration || hash !== location.hash) return;
@@ -5777,14 +5778,6 @@ $("clear-filters").addEventListener("click", () => {
 $("search-form").addEventListener("submit", (event) => { event.preventDefault(); changeLibrary(); });
 $("clear-search").addEventListener("click", () => { $("search").value = ""; changeLibrary(); });
 $("search").addEventListener("search", () => { if (!$("search").value) changeLibrary(); });
-$("library-location").addEventListener("change", () => {
-  const hash = $("library-location").value === "unsorted" ? "#unsorted" : "#library";
-  if (location.hash !== hash) { location.hash = hash; return; }
-  setCatalogLocation($("library-location").value);
-  document.title = `${$("library-title").textContent} — Panel Haven`;
-  loadPublishers();
-  changeLibrary();
-});
 for (const id of ["book-sort", "sort-direction", "book-rating", "publisher", "page-size", "book-availability"]) $(id).addEventListener("change", () => changeLibrary(false));
 function changeReadingView(resetGroup = false) {
   if (!resetGroup && seriesView() && $("reading-status-hint").hidden) discoveryReturn = catalogReturn;
@@ -5804,7 +5797,7 @@ function changeReadingView(resetGroup = false) {
 $("book-status").addEventListener("change", () => changeReadingView());
 for (const id of ["group-by", "stack-by"]) $(id).addEventListener("change", () => changeLibrary());
 $("return-to-browse").addEventListener("click", () => {
-  if (!discoveryReturn || discoveryReturn.username !== session?.username) return;
+  if (!discoveryReturn || discoveryReturn.userId !== session?.id) return;
   const previous = discoveryReturn;
   rememberCatalogView();
   history.pushState({ catalog: previous }, "", previous.hash);

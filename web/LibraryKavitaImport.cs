@@ -85,7 +85,7 @@ public sealed partial class LibraryStore
                 cancellationToken.ThrowIfCancellationRequested();
                 var path = reader.GetString(1);
                 var (_, stem, suffix) = KavitaMatchParts(path);
-                if (stem is null || !stems.Contains(stem)) continue;
+                if (stem is null || !stems.Contains(stem) || !roots.Any(root => IsContained(root, path))) continue;
                 if (!targets.TryGetValue(stem, out var candidates)) targets.Add(stem, candidates = []);
                 var target = new KavitaTarget(reader.GetString(0), path, reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetInt64(5));

@@ -14,6 +14,8 @@ public sealed class ComicExportLimitException() : Exception("Comic downloads are
 
 public sealed partial class LibraryStore
 {
+    private const long MaxDownloadBytes = 1024L * 1024 * 1024;
+
     public ComicExport ExportComics(string[] bookIds, CancellationToken cancellationToken = default)
     {
         if (bookIds is null || bookIds.Length is < 1 or > 100 || bookIds.Any(string.IsNullOrWhiteSpace)
@@ -44,7 +46,7 @@ public sealed partial class LibraryStore
                     expected.Add(name, (staged.Length, ArchiveHash(staged, cancellationToken)));
                     staged.Position = 0;
                     using var entry = bundle.CreateEntry(name, CompressionLevel.NoCompression).Open();
-                    CopyArchiveBytes(staged, entry, MaxArchiveBytes, cancellationToken);
+                    CopyArchiveBytes(staged, entry, MaxDownloadBytes, cancellationToken);
                 }
             }
             output.Flush();
@@ -276,7 +278,7 @@ public sealed partial class LibraryStore
         private void CheckWrite(int count)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Position > MaxArchiveBytes - count) throw new ComicExportLimitException();
+            if (Position > MaxDownloadBytes - count) throw new ComicExportLimitException();
         }
         public override void Write(byte[] buffer, int offset, int count) { CheckWrite(count); base.Write(buffer, offset, count); }
         public override void Write(ReadOnlySpan<byte> buffer) { CheckWrite(buffer.Length); base.Write(buffer); }

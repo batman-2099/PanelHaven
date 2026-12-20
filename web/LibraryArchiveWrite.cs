@@ -492,7 +492,7 @@ public sealed partial class LibraryStore
                     }
                 }
                 if (replacement is null && target.Crc32 != entry.Crc32) throw new InvalidDataException("ZIP entry checksum mismatch.");
-                if (output.Length > MaxArchiveBytes) throw new InvalidDataException("Written comicbook exceeds the 1 GiB limit.");
+                if (output.Length > MaxArchiveBytes) throw new InvalidDataException("Written comicbook exceeds the 5 GiB limit.");
             }
             foreach (var (name, bytes) in pending)
             {
@@ -500,7 +500,7 @@ public sealed partial class LibraryStore
                 stream.Write(bytes);
             }
         }
-        if (output.Length > MaxArchiveBytes) throw new InvalidDataException("Written comicbook exceeds the 1 GiB limit.");
+        if (output.Length > MaxArchiveBytes) throw new InvalidDataException("Written comicbook exceeds the 5 GiB limit.");
     }
 
     private void CheckArchiveSource(ArchivePlan plan, CancellationToken cancellationToken)

@@ -31,7 +31,7 @@ public sealed record PageData(byte[] Bytes, string ContentType);
 public sealed partial class LibraryStore
 {
     private const int MaxEntries = 10_000, MaxPageBytes = 32 * 1024 * 1024, MaxXmlBytes = 2 * 1024 * 1024;
-    private const long MaxArchiveBytes = 1024L * 1024 * 1024, MaxExpandedBytes = 2L * 1024 * 1024 * 1024;
+    private const long MaxArchiveBytes = 5L * 1024 * 1024 * 1024, MaxExpandedBytes = 2 * MaxArchiveBytes;
     private readonly string connectionString;
     private readonly string[] roots;
     private readonly string? archivePath;
@@ -538,7 +538,7 @@ public sealed partial class LibraryStore
             if (file.Length < 22 || file.Length > MaxArchiveBytes)
                 throw new InvalidDataException($"Comicbook size {file.Length} bytes is outside the allowed range 22–{MaxArchiveBytes} bytes.");
             if (Path.GetExtension(formatPath ?? path).ToLowerInvariant() is not (".cbz" or ".zip")) return file;
-            // Bound the central directory before ZipArchive materializes it. ZIP64/multidisk are deliberately unsupported.
+            // Bound the directory before ZipArchive materializes it. Only offsets need ZIP64.
             var tail = new byte[(int)Math.Min(file.Length, 65557)];
             file.Position = file.Length - tail.Length;
             file.ReadExactly(tail);
@@ -550,13 +550,19 @@ public sealed partial class LibraryStore
                     || i + 22 + BinaryPrimitives.ReadUInt16LittleEndian(end[20..]) != tail.Length) continue;
                 var count = BinaryPrimitives.ReadUInt16LittleEndian(end[10..]);
                 var directorySize = BinaryPrimitives.ReadUInt32LittleEndian(end[12..]);
-                var directoryOffset = BinaryPrimitives.ReadUInt32LittleEndian(end[16..]);
+                long directoryOffset = BinaryPrimitives.ReadUInt32LittleEndian(end[16..]);
+                var directoryEnd = file.Length - tail.Length + i;
+                if (directoryOffset == uint.MaxValue)
+                {
+                    directoryEnd -= 76;
+                    directoryOffset = ReadZip64Offset(file, directoryEnd, count, directorySize);
+                }
                 if (BinaryPrimitives.ReadUInt16LittleEndian(end[4..]) != 0
                     || BinaryPrimitives.ReadUInt16LittleEndian(end[6..]) != 0
                     || BinaryPrimitives.ReadUInt16LittleEndian(end[8..]) != count
                     || count == 0 || count > MaxEntries || directorySize > 16 * 1024 * 1024
-                    || (long)directoryOffset + directorySize != file.Length - tail.Length + i)
-                    throw new InvalidDataException($"Invalid ZIP directory layout: multidisk/ZIP64, empty directory, more than {MaxEntries} entries, directory over 16 MiB, or directory offset/size mismatch.");
+                    || directoryOffset + directorySize != directoryEnd)
+                    throw new InvalidDataException($"Invalid ZIP directory layout: multidisk, empty directory, more than {MaxEntries} entries, directory over 16 MiB, or directory offset/size mismatch.");
                 ValidateZipHeaders(file, directoryOffset, count, zipPayloads);
                 valid = true;
                 break;
@@ -566,6 +572,29 @@ public sealed partial class LibraryStore
             return file;
         }
         catch { file.Dispose(); throw; }
+    }
+
+    private static long ReadZip64Offset(FileStream file, long position, int count, uint size)
+    {
+        if (position < uint.MaxValue) throw new InvalidDataException("Unexpected ZIP64 directory offset.");
+        // Fixed single-disk ZIP64 end record and locator; counts and size must agree with the classic record.
+        Span<byte> record = stackalloc byte[76];
+        file.Position = position;
+        file.ReadExactly(record);
+        var offset = BinaryPrimitives.ReadInt64LittleEndian(record[48..]);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(record) != 0x06064b50
+            || BinaryPrimitives.ReadInt64LittleEndian(record[4..]) != 44
+            || BinaryPrimitives.ReadInt64LittleEndian(record[16..]) != 0
+            || BinaryPrimitives.ReadInt64LittleEndian(record[24..]) != count
+            || BinaryPrimitives.ReadInt64LittleEndian(record[32..]) != count
+            || BinaryPrimitives.ReadInt64LittleEndian(record[40..]) != size
+            || offset < uint.MaxValue || offset > position
+            || BinaryPrimitives.ReadUInt32LittleEndian(record[56..]) != 0x07064b50
+            || BinaryPrimitives.ReadUInt32LittleEndian(record[60..]) != 0
+            || BinaryPrimitives.ReadInt64LittleEndian(record[64..]) != position
+            || BinaryPrimitives.ReadUInt32LittleEndian(record[72..]) != 1)
+            throw new InvalidDataException("Invalid or multipart ZIP64 directory.");
+        return offset;
     }
 
     private static void ValidateZipHeaders(FileStream file, long directoryOffset, int count,
@@ -583,10 +612,10 @@ public sealed partial class LibraryStore
             if (BinaryPrimitives.ReadUInt32LittleEndian(header[20..]) == uint.MaxValue
                 || BinaryPrimitives.ReadUInt32LittleEndian(header[24..]) == uint.MaxValue
                 || BinaryPrimitives.ReadUInt16LittleEndian(header[34..]) != 0)
-                throw new InvalidDataException("ZIP64 and multipart comicbooks are not supported.");
-            var offset = BinaryPrimitives.ReadUInt32LittleEndian(header[42..]);
+                throw new InvalidDataException("ZIP64 entry sizes and multipart comicbooks are not supported.");
+            var offset32 = BinaryPrimitives.ReadUInt32LittleEndian(header[42..]);
             file.Position += BinaryPrimitives.ReadUInt16LittleEndian(header[28..]);
-            ValidateZipExtra(file, BinaryPrimitives.ReadUInt16LittleEndian(header[30..]));
+            var offset = ValidateZipExtra(file, BinaryPrimitives.ReadUInt16LittleEndian(header[30..]), offset32);
             file.Position += BinaryPrimitives.ReadUInt16LittleEndian(header[32..]);
             var next = file.Position;
             if (offset >= directoryOffset) throw new InvalidDataException($"ZIP entry {entry} local-header offset overlaps the central directory.");
@@ -596,12 +625,16 @@ public sealed partial class LibraryStore
                 || BinaryPrimitives.ReadUInt16LittleEndian(local[6..]) != flags)
                 throw new InvalidDataException($"ZIP entry {entry} has an invalid local-header signature or inconsistent flags.");
             var method = BinaryPrimitives.ReadUInt16LittleEndian(header[10..]);
+            // .NET writes wide local sizes for entries beyond 4 GiB even when the central sizes fit.
+            var wideSizes = BinaryPrimitives.ReadUInt64LittleEndian(local[18..]) == ulong.MaxValue;
             // With bit 3 set the CRC and sizes are supplied after the payload, not in the local header.
             if (BinaryPrimitives.ReadUInt16LittleEndian(local[8..]) != method
-                || (flags & 8) == 0 && !local[14..26].SequenceEqual(header[16..28]))
+                || (flags & 8) == 0 && (!local[14..18].SequenceEqual(header[16..20])
+                    || !wideSizes && !local[18..26].SequenceEqual(header[20..28])))
                 throw new InvalidDataException($"ZIP entry {entry} has inconsistent compression, size or CRC declarations.");
             file.Position += BinaryPrimitives.ReadUInt16LittleEndian(local[26..]);
-            ValidateZipExtra(file, BinaryPrimitives.ReadUInt16LittleEndian(local[28..]));
+            ValidateZipExtra(file, BinaryPrimitives.ReadUInt16LittleEndian(local[28..]),
+                sizes: wideSizes ? header[20..28] : default);
             if (file.Position + BinaryPrimitives.ReadUInt32LittleEndian(header[20..]) > directoryOffset)
                 throw new InvalidDataException($"ZIP entry {entry} payload overlaps the central directory.");
             payloads?.Add((file.Position, method));
@@ -609,9 +642,11 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static void ValidateZipExtra(FileStream file, int remaining)
+    private static long ValidateZipExtra(FileStream file, int remaining, uint offset = 0, ReadOnlySpan<byte> sizes = default)
     {
         Span<byte> header = stackalloc byte[4];
+        Span<byte> wide = stackalloc byte[16];
+        long? result = offset == uint.MaxValue ? null : offset;
         if (file.Position + remaining > file.Length) throw new InvalidDataException("ZIP extra-field block extends beyond the source file.");
         while (remaining != 0)
         {
@@ -619,11 +654,26 @@ public sealed partial class LibraryStore
             file.ReadExactly(header);
             var kind = BinaryPrimitives.ReadUInt16LittleEndian(header);
             var length = BinaryPrimitives.ReadUInt16LittleEndian(header[2..]);
-            if (kind == 1) throw new InvalidDataException("ZIP64 comicbooks are not supported.");
             if (length > remaining - 4) throw new InvalidDataException("ZIP extra-field length exceeds its containing block.");
             remaining -= 4 + length;
-            file.Position += length;
+            if (kind != 1) { file.Position += length; continue; }
+            if (!sizes.IsEmpty)
+            {
+                if (length != 16) throw new InvalidDataException("Invalid ZIP64 local sizes.");
+                file.ReadExactly(wide);
+                if (BinaryPrimitives.ReadUInt64LittleEndian(wide) != BinaryPrimitives.ReadUInt32LittleEndian(sizes[4..])
+                    || BinaryPrimitives.ReadUInt64LittleEndian(wide[8..]) != BinaryPrimitives.ReadUInt32LittleEndian(sizes))
+                    throw new InvalidDataException("Inconsistent ZIP64 local sizes.");
+                sizes = default;
+                continue;
+            }
+            if (result.HasValue || length != 8) throw new InvalidDataException("Unexpected ZIP64 extra field.");
+            file.ReadExactly(wide[..8]);
+            result = BinaryPrimitives.ReadInt64LittleEndian(wide);
+            if (result < uint.MaxValue) throw new InvalidDataException("Invalid ZIP64 entry offset.");
         }
+        if (!sizes.IsEmpty) throw new InvalidDataException("Missing ZIP64 local sizes.");
+        return result ?? throw new InvalidDataException("Missing ZIP64 entry offset.");
     }
 
 

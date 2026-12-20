@@ -33,6 +33,45 @@ public static class LibraryChecks
                 using (var writer = new StreamWriter(archive.CreateEntry("ComicBook.xml").Open()))
                     writer.Write("<ComicBook><Title>Legacy</Title><CurrentPage>8</CurrentPage><CustomValues><Value key='custom'>retained</Value></CustomValues></ComicBook>");
             }
+            // Sparse prefix exercises ZIP64 offsets without hashing or allocating a 5 GiB payload.
+            if (OperatingSystem.IsLinux())
+            {
+                const long limit = 5L << 30;
+                var large = Path.Combine(directory, "large.cbz");
+                long WriteSparse(long start)
+                {
+                    using var file = File.Create(large);
+                    file.Position = start;
+                    using (var archive = new ZipArchive(file, ZipArchiveMode.Create, true))
+                    using (var page = archive.CreateEntry("page.png").Open()) page.Write(png);
+                    return file.Length - start;
+                }
+                var length = WriteSparse(4L << 30);
+                WriteSparse(limit - length);
+                var open = typeof(LibraryStore).GetMethod("OpenArchive",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                FileStream OpenLarge() => (FileStream)open.Invoke(null, [directory, large, null, null])!;
+                using (var file = OpenLarge())
+                using (var archive = new ZipArchive(file))
+                using (var page = archive.Entries.Single().Open())
+                    Check(file.Length == limit && page.ReadByte() == png[0], "5 GiB ZIP64 page was unreadable.");
+                void ExpectInvalid(string reason)
+                {
+                    try { using var file = OpenLarge(); }
+                    catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidDataException e
+                        && e.Message.Contains(reason)) { return; }
+                    throw new Exception($"Expected rejection: {reason}");
+                }
+                using (var file = File.OpenWrite(large))
+                {
+                    file.Position = limit - 22 - 4;
+                    file.WriteByte(2);
+                }
+                ExpectInvalid("multipart");
+                using (var file = File.OpenWrite(large)) file.SetLength(limit + 1);
+                ExpectInvalid("outside the allowed range");
+                File.Delete(large);
+            }
             var archivePath = Path.Combine(directory, "sample.cbz");
             CreateArchive(archivePath, "<ComicInfo><Title>Imported</Title><Unknown key='kept'>value</Unknown><Pages><Page Image='0'/></Pages></ComicInfo>");
             var store = new LibraryStore(Path.Combine(directory, "test.sqlite"), [directory]);

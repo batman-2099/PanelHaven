@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using PanelHaven.Web;
 using Microsoft.Data.Sqlite;
@@ -70,6 +71,39 @@ public static class LibraryChecks
                 ExpectInvalid("multipart");
                 using (var file = File.OpenWrite(large)) file.SetLength(limit + 1);
                 ExpectInvalid("outside the allowed range");
+
+                // Some writers switch to ZIP64 at 2 GiB but keep the actual classic directory offset.
+                // Move the single-entry ZIP down by 2 GiB and rebase its three absolute ZIP64 offsets.
+                const long start = 2L << 30;
+                WriteSparse(4L << 30);
+                var bytes = new byte[length];
+                using (var file = File.OpenRead(large))
+                {
+                    file.Position = 4L << 30;
+                    file.ReadExactly(bytes);
+                }
+                var end64 = bytes.AsSpan(bytes.Length - 22 - 76);
+                var central = (int)(BinaryPrimitives.ReadInt64LittleEndian(end64[48..]) - (4L << 30));
+                var extra = central + 46 + BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(central + 28));
+                BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(extra + 4), start);
+                BinaryPrimitives.WriteInt64LittleEndian(end64[48..], start + central);
+                BinaryPrimitives.WriteInt64LittleEndian(end64[64..], start + length - 98);
+                BinaryPrimitives.WriteUInt32LittleEndian(end64[92..], (uint)(start + central));
+                using (var file = File.Create(large))
+                {
+                    file.Position = start;
+                    file.Write(bytes);
+                }
+                using (var file = OpenLarge())
+                using (var archive = new ZipArchive(file))
+                using (var page = archive.Entries.Single().Open())
+                    Check(page.ReadByte() == png[0], "Page with an early ZIP64 offset was unreadable.");
+                using (var file = File.OpenWrite(large))
+                {
+                    file.Position = file.Length - 98 + 48;
+                    file.WriteByte((byte)(central ^ 1));
+                }
+                ExpectInvalid("ZIP64");
                 File.Delete(large);
             }
             var archivePath = Path.Combine(directory, "sample.cbz");
